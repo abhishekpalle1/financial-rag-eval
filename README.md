@@ -42,11 +42,8 @@ Stages 0–4 use `dev` only; `test` is used only after `frozen: true`. `<E3>` an
 | Stage | Purpose | Key command(s) | Primary artifact & gate |
 |---|---|---|---|
 | **Phase 1 — Retrieval** | | | |
-| 0a Download | Pinned FinDER and `10-k.zip` | `download` | `data/raw/`. Refuses an unpinned `dataset.revision` (`--allow-unpinned` makes runs non-reportable). |
-| 0b Inspect | Validate the QA records and the ZIP | `inspect-data` | `n_with_ticker`/`n_with_year` confirm `dataset.member_pattern`. No duplicate IDs; checksums OK after 0c. |
-| 0c Prepare | Parse filings and map evidence spans | `prepare` (`--limit-filings N`) | `corpus_manifest.json` (pinned revision), `mapping_report.json`, `mapping_audit_sample.jsonl` |
-| 0d Split | Grouped ~70/30 split, seed 42 | `split` | `splits.json`. Immutable without `--force`. |
-| 1 Chunking | `layout_hybrid` vs `fixed_512` | `chunk` → `index` → `evaluate` → `compare` | Pick on Cov/AllEv/Hit@10. Same `corpus_hash` and `split_hash`. |
+| 0 Data prep | Pinned FinDER + `10-k.zip` → parsed corpus with mapped evidence → grouped ~70/30 split (seed 42) | `download` → `inspect-data` → `prepare` → `split` | `data/raw/`, `corpus_manifest.json`, `mapping_report.json`, `splits.json`. Pinned `dataset.revision`; `dataset.member_pattern` confirmed; split immutable without `--force`. |
+| 1 Chunking | `layout_hybrid` vs `fixed_512`. Both inherit E3 retrieval (untuned BM25 + dense, RRF, no reranker) from [configs/base.yaml](configs/base.yaml). | `chunk` → `index` → `evaluate` → `compare` | Pick on Cov/AllEv/Hit@10. Same `corpus_hash` and `split_hash`. |
 | 2 Ladder | E1–E7, `deterministic` filter | `tune` (E5) → `evaluate` ×7 → `compare` vs E3 | `results/table1_ladder.md`. All runs reportable. |
 | 3 Filters | `text_only` / `deterministic` / `llm_primary` | `evaluate` ×3 | `results/table2_filters.md`. Check Recall-Cliff %; if the ranking reverses, check E3/E5 parity. |
 | 4 Embeddings | bge-m3 ×2, `gemini-embedding-2`, `voyage-4-large` | `index` + `evaluate` ×4 | `results/table3_embeddings.md`. Check Truncation %. |
@@ -62,10 +59,10 @@ Stages 0–4 use `dev` only; `test` is used only after `frozen: true`. `<E3>` an
 
 ```bash
 # Stage 0: prep (download needs network; see credentials below)
-FINDER_ALLOW_NETWORK=1 uv run finder-lab download --config configs/base.yaml
-uv run finder-lab inspect-data --config configs/base.yaml
-uv run finder-lab prepare      --config configs/base.yaml
-uv run finder-lab split        --config configs/base.yaml
+FINDER_ALLOW_NETWORK=1 uv run finder-lab download --config configs/base.yaml   # refuses unpinned dataset.revision; --allow-unpinned => non-reportable
+uv run finder-lab inspect-data --config configs/base.yaml   # n_with_ticker/n_with_year confirm member_pattern; no duplicate IDs; checksums after prepare
+uv run finder-lab prepare      --config configs/base.yaml   # --limit-filings N for a subset; also writes mapping_audit_sample.jsonl
+uv run finder-lab split        --config configs/base.yaml   # writes splits.json; immutable without --force
 
 # Stage 1: chunking (dev)
 for c in layout_hybrid fixed_512; do
