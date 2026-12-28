@@ -8,7 +8,11 @@ from finder_lab.cli import build_service, index_root
 from finder_lab.config import load_config
 from finder_lab.indexing.store import IndexBundle
 from finder_lab.llm import LLMError, ScriptedLLMClient
-from finder_lab.pipelines.workflow import BoundedWorkflow, deterministic_reformulation, term_coverage
+from finder_lab.pipelines.workflow import (
+    BoundedWorkflow,
+    deterministic_reformulation,
+    term_coverage,
+)
 from finder_lab.schemas import FilterSpec
 
 UNANSWERABLE = "What is the zebra quantum flux capacitor yield for lunar mining?"

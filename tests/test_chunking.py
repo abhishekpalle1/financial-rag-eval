@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import pytest
-from conftest import FIXTURES
 
-from finder_lab.chunking.base import chunk_manifest_hash, write_chunks, load_chunks
+from conftest import FIXTURES
+from finder_lab.chunking.base import chunk_manifest_hash, load_chunks, write_chunks
 from finder_lab.chunking.fixed import FixedTokenChunker
 from finder_lab.chunking.layout_hybrid import LayoutHybridChunker
 from finder_lab.config import LayoutChunkConfig

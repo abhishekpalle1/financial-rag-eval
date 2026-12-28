@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 
 from conftest import run_cli
-
 from finder_lab.config import load_config
 from finder_lab.evaluation.runner import non_reportable_reasons
 from finder_lab.utils.io import read_json, read_jsonl

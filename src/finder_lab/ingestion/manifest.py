@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +22,7 @@ def build_corpus_manifest(
     revision: str | None,
 ) -> dict[str, Any]:
     return {
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
         "dataset_revision": revision,
         "parser_version": PARSER_VERSION,
         "archive_sha256": sha256_file(archive_path),

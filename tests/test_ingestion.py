@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import pytest
-from conftest import FIXTURES, build_raw
 
+from conftest import FIXTURES, build_raw
 from finder_lab.config import DatasetConfig, MappingConfig
 from finder_lab.ingestion.archive import parse_archive, parse_member_name
 from finder_lab.ingestion.edgar import TickerLookup, cover_page_metadata

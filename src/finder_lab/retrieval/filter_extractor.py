@@ -21,13 +21,10 @@ COMPANY_SUFFIXES = (
 )
 # Tickers that are ordinary English words/abbreviations: only trusted when written as "$X" or "(X)".
 AMBIGUOUS_TICKERS = frozenset(
-    "A ALL ARE BE BIG CAN CAT DAY DD DOW EL ESS FAST FOR GO HAS HD IT KEY KIM LOW MA MAR MO NOW "
-    "ON ONE OR PEAK PH PM SO SEE T TAP TECH TEL TRUE UP USA V WELL WM WAT ZION FY EPS CEO CFO "
-    "US UK EU GAAP".split()
+    ["A", "ALL", "ARE", "BE", "BIG", "CAN", "CAT", "DAY", "DD", "DOW", "EL", "ESS", "FAST", "FOR", "GO", "HAS", "HD", "IT", "KEY", "KIM", "LOW", "MA", "MAR", "MO", "NOW", "ON", "ONE", "OR", "PEAK", "PH", "PM", "SO", "SEE", "T", "TAP", "TECH", "TEL", "TRUE", "UP", "USA", "V", "WELL", "WM", "WAT", "ZION", "FY", "EPS", "CEO", "CFO", "US", "UK", "EU", "GAAP"]
 )
 ALIAS_BLOCKLIST = frozenset(
-    "american general international national first united energy financial capital global "
-    "technologies systems services resources industries".split()
+    ["american", "general", "international", "national", "first", "united", "energy", "financial", "capital", "global", "technologies", "systems", "services", "resources", "industries"]
 )
 
 SECTION_HINTS: list[tuple[str, str]] = [

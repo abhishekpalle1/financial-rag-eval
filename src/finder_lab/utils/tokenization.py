@@ -14,8 +14,7 @@ _LEXICAL_RE = re.compile(r"[a-z0-9]+(?:[.,'&][a-z0-9]+)*")
 _NUM_WITH_COMMAS = re.compile(r"^\d{1,3}(?:,\d{3})+(?:\.\d+)?$")
 
 STOPWORDS = frozenset(
-    "a an and are as at be by for from has have in is it its of on or that the this to was were "
-    "will with what which who how".split()
+    ["a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "has", "have", "in", "is", "it", "its", "of", "on", "or", "that", "the", "this", "to", "was", "were", "will", "with", "what", "which", "who", "how"]
 )
 
 

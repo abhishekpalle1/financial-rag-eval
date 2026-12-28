@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 
 import pytest
-from conftest import REPO
 
+from conftest import REPO
 from finder_lab.llm import LLMError, ScriptedLLMClient
 from finder_lab.retrieval.filter_extractor import (
     AliasDictionary,
