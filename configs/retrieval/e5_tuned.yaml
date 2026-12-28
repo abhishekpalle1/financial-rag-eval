@@ -1,0 +1,17 @@
+# Stage 2 / E5: tuned BM25 + dense, normalized linear fusion.
+# 1) `finder-lab tune --config configs/retrieval/e5_tuned.yaml` (dev only; test is refused)
+# 2) copy the reported `overrides` (k1, b, weights) here or pass them via --override.
+extends: ../base.yaml
+run_name: E5 Tuned BM25 + dense
+retrieval:
+  rung: E5
+  components: [bm25, dense]
+  fusion:
+    method: linear
+    normalization: minmax
+    weights: [0.5, 0.5]     # placeholder until the dev grid search is run
+  tuning:
+    k1_grid: [0.9, 1.2, 1.5, 1.8]
+    b_grid: [0.4, 0.6, 0.75, 0.9]
+    alpha_grid: [0.2, 0.35, 0.5, 0.65, 0.8]
+    objective: ndcg@10

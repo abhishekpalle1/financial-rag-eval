@@ -1,0 +1,6 @@
+# Stage 2 / E2: dense bi-encoder (FAISS when installed, exact numpy otherwise).
+extends: ../base.yaml
+run_name: E2 Dense
+retrieval:
+  rung: E2
+  components: [dense]

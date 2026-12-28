@@ -1,0 +1,37 @@
+# Offline smoke configuration: every heavy/remote backend replaced by a deterministic stand-in.
+# Runs produced with it are flagged `reportable: false` and must never be cited as results.
+extends: ../base.yaml
+run_name: smoke_fixture
+paths:
+  raw_qa: artifacts/smoke/raw/finder_qa.jsonl
+  raw_zip: artifacts/smoke/raw/10-k.zip
+  company_tickers: artifacts/smoke/raw/company_tickers.json
+  submissions_dir: null
+  processed_dir: artifacts/smoke/processed
+  chunks_dir: artifacts/smoke/chunks
+  index_dir: artifacts/smoke/indexes
+  runs_dir: artifacts/smoke/runs
+  results_dir: artifacts/smoke/results
+mapping:
+  min_anchor_chars: 20
+chunking:
+  strategy: layout_hybrid
+  layout: {prose_min_tokens: 40, prose_max_tokens: 80, overlap_ratio: 0.12, table_max_tokens: 120}
+index:
+  build: [bm25, dense, sparse]
+  bm25: {backend: numpy}
+  vector_backend: numpy
+  dense: {kind: hashing, model: hashing-512, dim: 512, max_tokens: 8192}
+  sparse: {kind: lexical_tf, model: lexical-tf}
+retrieval:
+  rung: E3
+  components: [bm25, dense]
+  candidate_depth: 50
+  reranker: {enabled: false, kind: token_overlap, model: token-overlap, depth: 20}
+filter:
+  mode: deterministic
+  llm: {provider: offline_rules, primary_model: offline-rules, step_up_model: null}
+evaluation:
+  n_permutations: 500
+generation:
+  llm: {provider: offline_extractive, model: offline-extractive, timeout_s: 5}

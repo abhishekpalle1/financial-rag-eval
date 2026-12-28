@@ -1,0 +1,9 @@
+# Stage 1 candidate: layout-aware hybrid (atomic / header-repeating tables, 512-1024 prose,
+# 12% overlap, deterministic enrichment header).
+extends: ../base.yaml
+run_name: s1_layout_hybrid
+chunking:
+  strategy: layout_hybrid
+  enrich_header: true
+  layout: {prose_min_tokens: 512, prose_max_tokens: 1024, overlap_ratio: 0.12, table_max_tokens: 2048}
+  max_filings: null

@@ -1,0 +1,86 @@
+# Shared defaults for every FinDER experiment. Stage configs `extends:` this file.
+# Real backends (bge-m3, SPLADE, bge-reranker, Gemini, Voyage) load lazily and need local weights
+# or FINDER_ALLOW_NETWORK=1 plus credentials; see README "Deferred steps".
+run_name: base
+phase: 1
+frozen: false
+
+paths:
+  root: .
+  raw_qa: data/raw/finder_qa.jsonl
+  raw_zip: data/raw/10-k.zip
+  company_tickers: data/raw/company_tickers.json
+  submissions_dir: data/raw/submissions
+  ticker_aliases: configs/resources/ticker_aliases.yaml
+  processed_dir: data/processed
+  chunks_dir: artifacts/chunks
+  index_dir: artifacts/indexes
+  runs_dir: artifacts/runs
+  results_dir: results
+
+dataset:
+  hf_repo: Linq-AI-Research/FinDER
+  revision: null            # pin the dataset commit SHA before `finder-lab download`
+  split: train
+  archive_filename: 10-k.zip
+  slice_field: reasoning    # reasoning == true -> quantitative slice (~15.5%)
+
+split:
+  seed: 42
+  dev_fraction: 0.7
+
+chunking:
+  strategy: layout_hybrid
+  tokenizer: regex          # "hf:<local dir>" counts model units exactly
+  enrich_header: true
+
+index:
+  text_field: enriched_text
+  vector_backend: auto      # faiss when installed, else exact numpy inner product
+  build: [bm25, dense]
+  bm25: {backend: auto, k1: 1.5, b: 0.75, remove_stopwords: true}
+  dense:
+    kind: sentence_transformers
+    model: BAAI/bge-m3      # default embedder for Stages 1-3 (open weights, 8k context)
+    dim: 1024
+    max_tokens: 8192
+    batch_size: 16
+  sparse:
+    kind: splade
+    model: naver/splade-v3
+    max_tokens: 512
+    batch_size: 16
+
+retrieval:
+  rung: E3
+  components: [bm25, dense]
+  candidate_depth: 100
+  fusion: {method: rrf, rrf_k: 60}
+  reranker:
+    enabled: false
+    kind: cross_encoder
+    model: BAAI/bge-reranker-v2-m3
+    depth: 50
+
+filter:
+  mode: deterministic       # one consistent default filter regime across E1-E7
+  hard_filter_min_confidence: high
+  apply_year_filter: true
+  year_tolerance: 0
+  soft_boost: 0.05
+  fallback_components: [bm25, dense]
+  llm:
+    provider: gemini
+    primary_model: gemini-3.1-flash-lite
+    step_up_model: gemini-3.5-flash-lite
+    timeout_s: 10
+
+evaluation:
+  split: dev
+  k_values: [5, 10, 20, 50]
+  qrels:
+    fuzzy_policy: reviewed_only
+    include_ambiguous: false
+    min_overlap_chars: 20
+    chunking_miss_threshold: 0.5
+  n_permutations: 10000

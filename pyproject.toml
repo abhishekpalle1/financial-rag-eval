@@ -1,0 +1,70 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "finder-lab"
+version = "0.1.0"
+description = "Reproducible financial retrieval and grounded generation on the FinDER benchmark."
+readme = "README.md"
+requires-python = ">=3.11"
+# Core deps are deliberately minimal so unit tests and CLI dry-runs work fully offline.
+dependencies = [
+  "numpy>=1.26",
+  "pydantic>=2.6",
+  "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+# Heavy / remote backends are lazy-imported and never required by the default test suite.
+retrieval = [
+  "bm25s>=0.2",
+  "faiss-cpu>=1.8",
+  "sentence-transformers>=3.0",
+  "transformers>=4.40",
+  "torch>=2.2",
+  "FlagEmbedding>=1.2",
+]
+data = [
+  "datasets>=2.19",
+  "huggingface_hub>=0.23",
+  "requests>=2.31",
+]
+llm = [
+  "google-genai>=1.0",
+  "voyageai>=0.3",
+]
+api = [
+  "fastapi>=0.110",
+  "uvicorn>=0.29",
+  "httpx>=0.27",
+]
+ragas = ["ragas>=0.2"]
+graph = ["langgraph>=0.2"]
+dev = [
+  "pytest>=8",
+  "ruff>=0.5",
+  "httpx>=0.27",
+]
+
+[project.scripts]
+finder-lab = "finder_lab.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+  "network: requires outbound network (skipped unless FINDER_ALLOW_NETWORK=1)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]

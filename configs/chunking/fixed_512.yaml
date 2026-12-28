@@ -1,0 +1,10 @@
+# Stage 1 baseline: fixed 512-token windows, 64 overlap, no layout boundaries, no header.
+extends: ../base.yaml
+run_name: s1_fixed_512
+chunking:
+  strategy: fixed
+  enrich_header: false
+  fixed: {size: 512, overlap: 64}
+  max_filings: null         # an integer gives a deterministic dev subset of filings
+index:
+  text_field: text          # no enrichment header; filter regime stays the shared default

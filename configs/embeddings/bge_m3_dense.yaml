@@ -1,0 +1,9 @@
+# Stage 4: BAAI/bge-m3 dense-only (local sentence-transformers weights).
+extends: ../base.yaml
+run_name: BAAI/bge-m3 (dense-only)
+index:
+  build: [dense]
+  dense: {kind: sentence_transformers, model: BAAI/bge-m3, dim: 1024, max_tokens: 8192, batch_size: 16}
+retrieval:
+  rung: S4
+  components: [dense]

@@ -1,0 +1,9 @@
+# Stage 2 / E6: multi-hybrid SPLADE + dense with RRF.
+extends: ../base.yaml
+run_name: E6 SPLADE + dense
+index:
+  build: [bm25, dense, sparse]
+retrieval:
+  rung: E6
+  components: [sparse, dense]
+  fusion: {method: rrf, rrf_k: 60}

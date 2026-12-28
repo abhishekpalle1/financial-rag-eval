@@ -1,0 +1,8 @@
+# Stage 2 / E4: learned sparse (SPLADE) over the inverted index.
+extends: ../base.yaml
+run_name: E4 SPLADE
+index:
+  build: [bm25, dense, sparse]
+retrieval:
+  rung: E4
+  components: [sparse]

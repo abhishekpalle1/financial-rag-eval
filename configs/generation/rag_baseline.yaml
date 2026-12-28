@@ -1,0 +1,26 @@
+# Phase 2 grounded generation on top of the frozen Phase 1 retriever.
+# Gemini generation needs FINDER_ALLOW_NETWORK=1 + GEMINI_API_KEY. The answer evaluation runs
+# on test, which is refused until configs/phase1_frozen.yaml has `frozen: true`
+# (use `--split dev` while iterating).
+extends: ../phase1_frozen.yaml
+run_name: rag_baseline
+phase: 2
+evaluation:
+  split: test
+generation:
+  top_k: 5
+  hydrate_neighbors: 1
+  max_context_tokens: 6000
+  min_evidence_score: 0.0
+  min_term_coverage: 0.5
+  require_citations: true
+  max_reformulations: 2
+  workflow: single_pass     # "bounded" enables retrieve -> assess -> reformulate (max 2) -> abstain
+  llm:
+    provider: gemini
+    model: gemini-3.5-flash
+    temperature: 0.0
+    timeout_s: 30
+    max_output_tokens: 1024
+  numeric: {rel_tol: 0.01, abs_tol: 0.0, match: last}
+  ragas_enabled: false      # requires the optional `ragas` extra and a judge LLM

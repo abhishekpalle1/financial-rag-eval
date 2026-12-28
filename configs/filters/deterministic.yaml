@@ -1,0 +1,8 @@
+# Stage 3 arm: ticker/alias + 4-digit fiscal-year lookup, hard WHERE only on high confidence,
+# zero-hit fallback to unfiltered BM25 + dense RRF.
+extends: ../retrieval/e7_reranked.yaml
+run_name: deterministic
+index:
+  text_field: enriched_text
+filter:
+  mode: deterministic

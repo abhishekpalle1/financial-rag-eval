@@ -1,0 +1,11 @@
+# Stage 4: BAAI/bge-m3 dense + native sparse lexical weights (FlagEmbedding), fused with RRF.
+extends: ../base.yaml
+run_name: BAAI/bge-m3 (dense + native sparse)
+index:
+  build: [dense, sparse]
+  dense: {kind: sentence_transformers, model: BAAI/bge-m3, dim: 1024, max_tokens: 8192, batch_size: 16}
+  sparse: {kind: bge_m3_sparse, model: BAAI/bge-m3, max_tokens: 8192, batch_size: 16}
+retrieval:
+  rung: S4
+  components: [dense, sparse]
+  fusion: {method: rrf, rrf_k: 60}

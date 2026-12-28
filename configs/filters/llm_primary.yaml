@@ -1,0 +1,13 @@
+# Stage 3 arm: structured-output Gemini filter extraction (network + GEMINI_API_KEY required),
+# step-up model on medium confidence, deterministic fallback on errors/timeouts.
+extends: ../retrieval/e7_reranked.yaml
+run_name: llm_primary
+index:
+  text_field: enriched_text
+filter:
+  mode: llm_primary
+  llm:
+    provider: gemini
+    primary_model: gemini-3.1-flash-lite
+    step_up_model: gemini-3.5-flash-lite
+    timeout_s: 10

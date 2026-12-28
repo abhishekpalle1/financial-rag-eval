@@ -1,0 +1,9 @@
+# Stage 4: gemini-embedding-2 dense (API; FINDER_ALLOW_NETWORK=1 + GEMINI_API_KEY).
+extends: ../base.yaml
+run_name: gemini-embedding-2 (dense)
+index:
+  build: [dense]
+  dense: {kind: gemini, model: gemini-embedding-2, dim: 3072, max_tokens: 8192, batch_size: 32}
+retrieval:
+  rung: S4
+  components: [dense]

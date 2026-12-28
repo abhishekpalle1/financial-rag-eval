@@ -1,0 +1,6 @@
+# Stage 2 / E1: BM25 only (bm25s when installed, numpy fallback otherwise).
+extends: ../base.yaml
+run_name: E1 BM25
+retrieval:
+  rung: E1
+  components: [bm25]

@@ -1,0 +1,7 @@
+# Stage 2 / E3: untuned BM25 + dense with reciprocal rank fusion. Significance anchor for Stage 2.
+extends: ../base.yaml
+run_name: E3 BM25 + dense, RRF
+retrieval:
+  rung: E3
+  components: [bm25, dense]
+  fusion: {method: rrf, rrf_k: 60}

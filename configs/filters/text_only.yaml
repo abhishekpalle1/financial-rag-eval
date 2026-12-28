@@ -1,0 +1,8 @@
+# Stage 3 arm: unfiltered, un-prefixed control. Same chunk IDs, raw `text` field (separate index).
+# Extends the winning Stage 2 rung; repoint `extends` if E7 does not win on dev.
+extends: ../retrieval/e7_reranked.yaml
+run_name: text_only
+index:
+  text_field: text
+filter:
+  mode: text_only

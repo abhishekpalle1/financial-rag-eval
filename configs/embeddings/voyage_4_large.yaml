@@ -1,0 +1,9 @@
+# Stage 4: voyage-4-large dense (API; FINDER_ALLOW_NETWORK=1 + VOYAGE_API_KEY, voyageai package).
+extends: ../base.yaml
+run_name: voyage-4-large (dense)
+index:
+  build: [dense]
+  dense: {kind: voyage, model: voyage-4-large, dim: 1024, max_tokens: 32000, batch_size: 32}
+retrieval:
+  rung: S4
+  components: [dense]

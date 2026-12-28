@@ -1,0 +1,1 @@
+"""[Phase 1] Fixed-token and layout-aware hybrid chunking plus chunk manifests."""

@@ -1,0 +1,7 @@
+# The frozen Phase 1 retrieval system consumed by Phase 2.
+# PLACEHOLDER: no Phase 1 results exist yet. After Stages 1-4 on dev, copy the winning chunking,
+# rung, filter mode and embedder here, then flip `frozen: true`. Test-split evaluation is refused
+# until then.
+extends: retrieval/e7_reranked.yaml
+run_name: phase1_frozen
+frozen: false
