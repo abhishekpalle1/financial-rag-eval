@@ -1,0 +1,21 @@
+# Build context: only pyproject.toml, README.md, src/ and configs/ are needed.
+# A local uv.lock is excluded so the image always resolves from pyproject.toml (lockfile deferred).
+.git
+.github
+.venv
+venv
+uv.lock
+.uv-cache
+data
+artifacts
+results
+tests
+docs
+**/__pycache__
+**/*.py[cod]
+*.egg-info
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.env
+.env.*

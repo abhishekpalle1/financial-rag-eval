@@ -9,9 +9,19 @@ The engineering reference is [docs/FinDER_Retrieval_Spec.md](docs/FinDER_Retriev
 
 > **Status: no experiment has been run.** The `results/` directory has no numbers. Only cite runs whose `summary.json` has `"reportable": true`.
 
-## Setup
+## Setup (uv)
 
-Python 3.11+ is required. Create a project-local virtual environment and install the package in editable mode with these extras:
+The project is managed with [uv](https://docs.astral.sh/uv/). Python 3.11+ is required (`requires-python` in [pyproject.toml](pyproject.toml)); `uv venv` picks a compatible interpreter.
+
+```bash
+uv venv                                   # creates .venv/ (ignored by Git)
+uv sync --extra dev --extra api           # tests, dry-runs and the offline smoke flow
+uv run python -m pytest                   # offline unit, integration and end-to-end CLI tests
+uv run finder-lab --help                  # console script from [project.scripts]
+uv run ruff check src tests               # lint (line length 100)
+```
+
+For real backends, list every extra you need in one `uv sync`, for example `uv sync --extra dev --extra api --extra data --extra retrieval --extra llm`, or use `--all-extras`.
 
 | Extra | Contents |
 |---|---|
@@ -21,11 +31,25 @@ Python 3.11+ is required. Create a project-local virtual environment and install
 | `llm` | Gemini and Voyage SDKs |
 | `ragas`, `graph` | Optional RAGAS judge and LangGraph workflow |
 
-The core install needs only `numpy`, `pydantic` and `PyYAML`. Every heavy or remote backend is lazy-imported, so the test suite runs fully offline with `python -m pytest`. Generate a lockfile once the backend versions are settled (see "Deferred steps").
+The core install needs only `numpy`, `pydantic` and `PyYAML`. Every heavy or remote backend is lazy-imported, so the test suite runs fully offline.
+
+Things to know about uv here:
+- `uv sync` is exact: it removes packages from extras you didn't list, so repeat every extra on each sync. `uv run` doesn't remove anything; it keeps what the last sync installed.
+- uv resolves all extras together, even when you install only some. A conflict inside any extra blocks every `uv sync`; if that happens, declare it under `[tool.uv] conflicts` in `pyproject.toml`. No `[tool.uv]` settings are needed today.
+- `FINDER_ALLOW_NETWORK` gates the application only. `uv sync` contacts PyPI itself; add `--offline` to install from the local uv cache only.
+
+### Lockfile: intentionally deferred
+
+No `uv.lock` is committed yet, so `uv` resolves from `pyproject.toml` and versions can drift between machines.
+- `uv sync` and `uv run` still write a local `uv.lock` (uv has no option to skip it). [.gitignore](.gitignore) excludes it; don't force-add it.
+- To adopt a lock once the backend versions are settled (spec section 3):
+  1. Remove `uv.lock` from `.gitignore`.
+  2. Run `uv lock` and commit the result.
+  3. Switch CI and the [Dockerfile](Dockerfile) to `uv sync --locked`.
 
 ## Network and credentials
 
-Nothing reaches the network unless you allow it explicitly.
+The application never reaches the network unless you allow it explicitly (installing packages with `uv sync` is separate; see above).
 
 | Variable | Needed for |
 |---|---|
@@ -38,7 +62,7 @@ If a gated component runs without its variable, it raises `NetworkDisabledError`
 
 ## CLI
 
-Every command takes:
+Run commands through uv (`uv run finder-lab ...`) so they use the project environment. Every command takes:
 - `--config <yaml>`: configs can chain with `extends:`.
 - Repeatable `-o key.path=value` overrides.
 - `--dry-run`: prints the resolved plan with no side effects.
@@ -75,31 +99,31 @@ Use it with a small FinDER-shaped corpus under `artifacts/smoke/raw/`; [tests/fi
 All tuning and selection happens on **dev**. `evaluate --split test` is refused until the config has `frozen: true`.
 
 ```bash
-finder-lab download --config configs/base.yaml          # deferred: needs network and a pinned revision
-finder-lab prepare  --config configs/base.yaml
-finder-lab split    --config configs/base.yaml
+uv run finder-lab download --config configs/base.yaml          # deferred: needs network and a pinned revision
+uv run finder-lab prepare  --config configs/base.yaml
+uv run finder-lab split    --config configs/base.yaml
 
 # Stage 1: chunking (dev)
-finder-lab chunk    --config configs/chunking/layout_hybrid.yaml
-finder-lab index    --config configs/chunking/layout_hybrid.yaml
-finder-lab evaluate --config configs/chunking/layout_hybrid.yaml --split dev
+uv run finder-lab chunk    --config configs/chunking/layout_hybrid.yaml
+uv run finder-lab index    --config configs/chunking/layout_hybrid.yaml
+uv run finder-lab evaluate --config configs/chunking/layout_hybrid.yaml --split dev
 #   ...and the same for configs/chunking/fixed_512.yaml, then compare.
 
 # Stage 2: E1-E7 ladder on the frozen chunks
-finder-lab tune     --config configs/retrieval/e5_tuned.yaml        # copy `overrides` into e5_tuned.yaml
-finder-lab evaluate --config configs/retrieval/e1_bm25.yaml --split dev   # ... e2 ... e7
-finder-lab compare  --a artifacts/runs/<E3> --b artifacts/runs/<E5>
-finder-lab report   --table ladder --runs artifacts/runs/<E1> ... --out results/table1_ladder.md
+uv run finder-lab tune     --config configs/retrieval/e5_tuned.yaml        # copy `overrides` into e5_tuned.yaml
+uv run finder-lab evaluate --config configs/retrieval/e1_bm25.yaml --split dev   # ... e2 ... e7
+uv run finder-lab compare  --a artifacts/runs/<E3> --b artifacts/runs/<E5>
+uv run finder-lab report   --table ladder --runs artifacts/runs/<E1> ... --out results/table1_ladder.md
 
 # Stage 3: filter ablation (configs/filters/*) and Stage 4: embeddings (configs/embeddings/*)
-finder-lab report   --table filters    --runs ...
-finder-lab report   --table embeddings --runs ...
+uv run finder-lab report   --table filters    --runs ...
+uv run finder-lab report   --table embeddings --runs ...
 
 # Freeze: copy the winners into configs/phase1_frozen.yaml, set `frozen: true`, then evaluate on test.
 
 # Phase 2
-finder-lab evaluate --config configs/generation/rag_baseline.yaml --phase 2 --split dev
-finder-lab serve    --config configs/generation/rag_baseline.yaml --port 8000
+uv run finder-lab evaluate --config configs/generation/rag_baseline.yaml --phase 2 --split dev
+uv run finder-lab serve    --config configs/generation/rag_baseline.yaml --port 8000
 ```
 
 ### API
@@ -114,7 +138,23 @@ The response has this shape: `{answer, citations[{chunk_id, filing_id, ticker, f
 - If the LLM times out, the service returns retrieved excerpts with `abstained: true` instead of an error.
 - Invalid input returns 422.
 
-The spec calls for Docker in Phase 2. A container image is deferred until the frozen retriever's backends and versions are known.
+### Container (Phase 2)
+
+The [Dockerfile](Dockerfile) installs the project with `uv sync` and **needs no `uv.lock`**: dependencies resolve from `pyproject.toml` at build time, so images aren't reproducible until a lockfile is adopted.
+- The default `EXTRAS` (`api retrieval llm`) covers [configs/generation/rag_baseline.yaml](configs/generation/rag_baseline.yaml).
+- `--build-arg EXTRAS=api` builds a small image for configs that use only the offline stand-ins.
+- Indexes and model weights aren't baked in; mount them at run time.
+
+```bash
+docker build -t finder-rag .
+docker run -p 8000:8000 \
+  -v "$PWD/artifacts:/app/artifacts:ro" \
+  -v finder-hf-cache:/home/app/.cache/huggingface \
+  -e FINDER_ALLOW_NETWORK=1 -e GEMINI_API_KEY \
+  finder-rag
+```
+
+The container runs `finder-lab serve --config configs/generation/rag_baseline.yaml --host 0.0.0.0 --port 8000`; override the command to serve another config.
 
 ## Reproducibility and reporting rules
 
@@ -133,11 +173,11 @@ The spec calls for Docker in Phase 2. A container image is deferred until the fr
 
 1. Pin `dataset.revision` in [configs/base.yaml](configs/base.yaml), then run `download` with network enabled.
 2. Confirm `dataset.member_pattern` against the real `10-k.zip` member names. `inspect-data` reports `n_with_ticker`, `n_with_year` and sample member names.
-3. Install the `retrieval`/`llm` extras and fetch model weights, then generate a lockfile.
+3. Install the `retrieval`/`llm` extras (`uv sync --extra ...`) and fetch model weights, then adopt a committed `uv.lock` (see "Lockfile: intentionally deferred").
 4. Run Stages 1–4 on dev, fill in [configs/phase1_frozen.yaml](configs/phase1_frozen.yaml) and set `frozen: true`.
 5. Phase 2 work:
    - test-split evaluation
-   - the Docker image
+   - building and validating the Docker image against the frozen configuration
    - the optional RAGAS judge (`ragas_enabled`)
    - a LangGraph port of the bounded workflow
 

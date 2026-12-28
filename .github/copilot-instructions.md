@@ -31,8 +31,17 @@ The source of truth is `docs/FinDER_Retrieval_Spec.md`. Code lives in `src/finde
   - Insufficient evidence or an LLM timeout leads to abstention or degradation, never a 500.
   - The bounded workflow allows at most 2 reformulations.
 
+## Environment (uv)
+- Set up with `uv venv`, then `uv sync --extra dev --extra api`. Add `--extra retrieval`, `--extra llm`, `--extra data` etc. only when a task needs real backends.
+- `uv sync` is exact, so list every needed extra each time.
+- Run tools through uv: `uv run finder-lab ...`, `uv run python -m pytest`, `uv run ruff check src tests`.
+- **No lockfile yet (intentionally deferred).**
+  - Don't run `uv lock` or commit `uv.lock`; it's gitignored even though `uv sync`/`uv run` write one locally.
+  - Don't add `[tool.uv]` settings unless a resolution conflict or a custom index actually requires them.
+  - Keep the `pyproject.toml` extras and the `finder-lab` script entry point stable.
+
 ## Testing
-- Run `python -m pytest`. Tests are offline and use `tests/fixtures/` through the fixtures in `tests/conftest.py`.
+- Run `uv run python -m pytest`. Tests are offline and use `tests/fixtures/` through the fixtures in `tests/conftest.py`.
 - Add focused tests next to the existing module tests.
 - Cover new CLI paths in `tests/test_cli_e2e.py`.
-- Lint with `ruff check src tests` (line length 100) when ruff is installed.
+- Lint with `uv run ruff check src tests` (line length 100); `ruff` comes from the `dev` extra.

@@ -9,6 +9,15 @@ __pycache__/
 venv/
 build/
 dist/
+.eggs/
+.coverage
+.coverage.*
+htmlcov/
+
+# uv: environments and caches stay local. Lockfile generation is deferred (see README), and
+# `uv sync` / `uv run` write a local uv.lock, so keep it out of Git until it is adopted on purpose.
+uv.lock
+.uv-cache/
 
 # Local data and artifacts (FinDER is CC BY-NC 4.0 - never commit data)
 data/*
