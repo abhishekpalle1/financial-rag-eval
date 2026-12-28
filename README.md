@@ -44,9 +44,9 @@ Stages 0–4 use `dev` only; `test` is used only after `frozen: true`. `<E3>` an
 | **Phase 1 — Retrieval** | | | |
 | 0 Data prep | Pinned FinDER + `10-k.zip` → parsed corpus with mapped evidence → grouped ~70/30 split (seed 42) | `download` → `inspect-data` → `prepare` → `split` | `data/raw/`, `corpus_manifest.json`, `mapping_report.json`, `splits.json`. Pinned `dataset.revision`; `dataset.member_pattern` confirmed; split immutable without `--force`. |
 | 1 Chunking | `layout_hybrid` vs `fixed_512`. Both inherit E3 retrieval (untuned BM25 + dense, RRF, no reranker) from [configs/base.yaml](configs/base.yaml). | `chunk` → `index` → `evaluate` → `compare` | Pick on Cov/AllEv/Hit@10. Same `corpus_hash` and `split_hash`. |
-| 2 Ladder | E1–E7, `deterministic` filter | `tune` (E5) → `evaluate` ×7 → `compare` vs E3 | `results/table1_ladder.md`. All runs reportable. |
+| 2&nbsp;Retriever comparison | E1–E7: BM25, dense, SPLADE, hybrids (RRF, tuned), + reranker; `deterministic` filter | `tune` (E5) → `evaluate` ×7 → `compare` vs E3 | `results/table1_ladder.md`. All runs reportable. |
 | 3 Filters | `text_only` / `deterministic` / `llm_primary` | `evaluate` ×3 | `results/table2_filters.md`. Check Recall-Cliff %; if the ranking reverses, check E3/E5 parity. |
-| 4 Embeddings | bge-m3 ×2, `gemini-embedding-2`, `voyage-4-large` | `index` + `evaluate` ×4 | `results/table3_embeddings.md`. Check Truncation %. |
+| 4&nbsp;Embeddings | bge-m3 ×2, `gemini-embedding-2`, `voyage-4-large` | `index` + `evaluate` ×4 | `results/table3_embeddings.md`. Check Truncation %. |
 | 5 Freeze & test | Final Phase 1 number | `evaluate --split test` | One reportable `test` run. No edits afterwards. |
 | **Phase 2 — Generation** | | | |
 | 6 Generate & serve | Answer quality and the API | `evaluate --phase 2`, `serve`, [Docker](#container-phase-2) | Reportable `dev`/`test` runs (never `offline_extractive`). `POST /query` cites or abstains. |
@@ -73,7 +73,7 @@ done
 uv run finder-lab compare --a artifacts/runs/<fixed_512> --b artifacts/runs/<layout_hybrid> \
   --metrics cov@10 allev@10 hit@10 recall@10 ndcg@10
 
-# Stage 2: E1–E7 ladder (dev)
+# Stage 2: retriever comparison, E1–E7 (dev)
 uv run finder-lab index --config configs/retrieval/e6_splade_dense.yaml   # adds SPLADE to the shared index
 uv run finder-lab tune  --config configs/retrieval/e5_tuned.yaml --split dev
 for c in e1_bm25 e2_dense e3_hybrid_rrf e4_splade e5_tuned e6_splade_dense e7_reranked; do
