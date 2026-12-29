@@ -42,7 +42,7 @@ Stages 0–4 use `dev` only; `test` is used only after `frozen: true`. `<E3>` an
 | Stage | Purpose | Key command(s) | Primary artifact & gate |
 |---|---|---|---|
 | **Phase 1 — Retrieval** | | | |
-| 0 Data prep | Pinned FinDER + `10-k.zip` → parsed corpus with mapped evidence → grouped ~70/30 split (seed 42) | `download` → `inspect-data` → `prepare` → `split` | `data/raw/`, `corpus_manifest.json`, `mapping_report.json`, `splits.json`. Pinned `dataset.revision`; `dataset.member_pattern` confirmed; split immutable without `--force`. |
+| 0 Data prep | Pinned FinDER + `10-k.zip` → parsed corpus with mapped evidence → grouped ~70/30 split (seed 42) | `download` → `inspect-data` → `prepare` → `split` | Primary: `data/processed/filings.jsonl`, `queries.jsonl`, `answers.jsonl`, `gold.jsonl`, `splits.json`. Audit: `data/raw/`, `corpus_manifest.json`, `mapping_report.json`. |
 | 1 Chunking | `layout_hybrid` vs `fixed_512`. Both inherit E3 retrieval (untuned BM25 + dense, RRF, no reranker) from [configs/base.yaml](configs/base.yaml). | `chunk` → `index` → `evaluate` → `compare` | Pick on Cov/AllEv/Hit@10. Same `corpus_hash` and `split_hash`. |
 | 2&nbsp;Retriever comparison | E1–E7: BM25, dense, SPLADE, hybrids (RRF, tuned), + reranker; `deterministic` filter | `tune` (E5) → `evaluate` ×7 → `compare` vs E3 | `results/table1_ladder.md`. All runs reportable. |
 | 3 Filters | `text_only` / `deterministic` / `llm_primary` | `evaluate` ×3 | `results/table2_filters.md`. Check Recall-Cliff %; if the ranking reverses, check E3/E5 parity. |
