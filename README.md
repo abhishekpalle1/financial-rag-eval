@@ -51,6 +51,17 @@ Stages 0–4 use `dev` only; `test` is used only after `frozen: true`. `<E3>` an
 | **Phase 2 — Generation** | | | |
 | 6 Generate & serve | Answer quality and the API | `evaluate --phase 2`, `serve`, [Docker](#container-phase-2) | Reportable `dev`/`test` runs (never `offline_extractive`). `POST /query` cites or abstains. |
 
+**Stage 0 data files** (`data/processed/`):
+
+| File | Role | Used by |
+|---|---|---|
+| `filings.jsonl` | Corpus: parsed 10-K filings extracted from `10-k.zip` | `chunk`, `index`, and linking `gold.jsonl` references to filing spans |
+| `queries.jsonl` | The questions being evaluated | Retrieval and generation |
+| `gold.jsonl` | Retrieval ground truth: the filing and source spans each reference maps to | Chunk-level qrels; citation precision and recall |
+| `answers.jsonl` | Generation ground truth: the expected final answer, kept apart from queries | Phase 2 only (numeric pass rate, RAGAS) |
+
+Unmapped `gold.jsonl` references have no span in `filings.jsonl`, so no local retriever can find them. They are left out of metric denominators and reported in `excluded_by_reason` instead of being counted as misses, so check `n_excluded_queries` alongside recall.
+
 **Config edits:**
 - **Stage 2:** Copy `tuning.json` `overrides` (`index.bm25.k1`, `index.bm25.b`, fusion weights) into `e5_tuned.yaml`, and point `e7_reranked.yaml` at the best of E1–E6.
 - **Unexpected winners:** propagate them through `base.yaml` (`chunking`, `index.text_field`), the `extends:` of `configs/filters/*`, or `-o filter.mode=<mode>` on `configs/embeddings/*`.
