@@ -51,7 +51,10 @@ def compare_runs(
     n_permutations: int = 10000,
     slice_filter: str | None = None,
 ) -> dict[str, Any]:
-    """Pair per-query rows by ``query_id`` and test each metric (B minus A)."""
+    """Pair per-query rows by ``query_id`` and test each metric (B minus A).
+
+    Each metric is paired over the queries where both runs define it (chunk metrics are absent for
+    queries whose references all failed mapping)."""
     a = {r["query_id"]: r for r in rows_a}
     b = {r["query_id"]: r for r in rows_b}
     common = sorted(a.keys() & b.keys())
@@ -60,10 +63,12 @@ def compare_runs(
         common = [q for q in common if bool(a[q].get("quantitative")) == want]
     out: dict[str, Any] = {"n_paired": len(common), "slice": slice_filter or "all", "metrics": {}}
     for m in metrics:
-        va = [a[q]["metrics"].get(m, 0.0) for q in common]
-        vb = [b[q]["metrics"].get(m, 0.0) for q in common]
+        qs = [q for q in common if m in a[q]["metrics"] and m in b[q]["metrics"]]
+        va = [a[q]["metrics"][m] for q in qs]
+        vb = [b[q]["metrics"][m] for q in qs]
         lo, hi = bootstrap_ci(va, vb, n_boot=min(n_permutations, 10000))
         out["metrics"][m] = {
+            "n_paired": len(qs),
             "mean_a": float(np.mean(va)) if va else None,
             "mean_b": float(np.mean(vb)) if vb else None,
             "delta": float(np.mean(vb) - np.mean(va)) if va else None,

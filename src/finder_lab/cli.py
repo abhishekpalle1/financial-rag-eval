@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from finder_lab.config import ExperimentConfig, deep_merge, load_config, parse_override
+from finder_lab.evaluation.metrics import MetricSchemaError
+from finder_lab.evaluation.reporting import TABLE_CHOICES
 from finder_lab.evaluation.splits import LeakageError
 from finder_lab.indexing.store import IndexAlignmentError
 from finder_lab.retrieval.factory import ConfigError
@@ -154,7 +156,12 @@ def _eval_inputs(cfg: ExperimentConfig, split: str, purpose: str = "evaluation")
     from finder_lab.evaluation.qrels import build_qrels
     from finder_lab.evaluation.runner import select_queries
     from finder_lab.indexing.store import IndexBundle
-    from finder_lab.ingestion.prepare import load_gold, load_queries, processed_paths
+    from finder_lab.ingestion.prepare import (
+        load_filing_texts,
+        load_gold,
+        load_queries,
+        processed_paths,
+    )
 
     splits_path = processed_paths(cfg)["splits"]
     if not splits_path.exists():
@@ -162,8 +169,13 @@ def _eval_inputs(cfg: ExperimentConfig, split: str, purpose: str = "evaluation")
     splits = read_json(splits_path)
     queries = select_queries(cfg, load_queries(cfg), splits, split, purpose)
     bundle = IndexBundle.load(index_root(cfg))
-    qrels = build_qrels(load_gold(cfg), bundle.store.chunks, cfg.evaluation.qrels,
-                        [q.query_id for q in queries])
+    query_ids = [q.query_id for q in queries]
+    wanted = set(query_ids)
+    gold = load_gold(cfg)
+    texts = load_filing_texts(cfg, {g.filing_id for g in gold
+                                    if g.query_id in wanted and g.filing_id})
+    qrels = build_qrels(gold, bundle.store.chunks, cfg.evaluation.qrels, query_ids,
+                        filing_texts=texts)
     return bundle, queries, qrels, splits["split_hash"]
 
 
@@ -233,6 +245,7 @@ def cmd_evaluate(cfg: ExperimentConfig, args: argparse.Namespace) -> Any:
 
 def cmd_compare(args: argparse.Namespace) -> Any:
     from finder_lab.evaluation.failure_analysis import diff_runs
+    from finder_lab.evaluation.reporting import check_metric_schemas
     from finder_lab.evaluation.significance import compare_runs
     from finder_lab.utils.io import read_jsonl
 
@@ -241,9 +254,13 @@ def cmd_compare(args: argparse.Namespace) -> Any:
         return {"plan": "compare", "a": str(a_dir), "b": str(b_dir), "metrics": args.metrics}
     rows_a, rows_b = read_jsonl(a_dir / "per_query.jsonl"), read_jsonl(b_dir / "per_query.jsonl")
     sa, sb = read_json(a_dir / "summary.json"), read_json(b_dir / "summary.json")
+    legacy = check_metric_schemas([sa, sb], args.allow_metric_schema_mismatch)
+    warning = (f"metric schema mismatch ({', '.join(legacy)}): Cov/AllEv semantics differ; "
+               "deltas on coverage metrics are not meaningful") if legacy else None
     result = {
         "a": sa["run_id"], "b": sb["run_id"],
-        "reportable": bool(sa.get("reportable") and sb.get("reportable")),
+        "reportable": bool(sa.get("reportable") and sb.get("reportable")) and not legacy,
+        "metric_schema_warning": warning,
         "significance": {
             s: compare_runs(rows_a, rows_b, args.metrics, args.permutations, s)
             for s in ("all", "qualitative", "quantitative")
@@ -252,14 +269,17 @@ def cmd_compare(args: argparse.Namespace) -> Any:
     }
     write_json(b_dir / f"compare_vs_{sa['run_id']}.json", result)
     lines = [f"# {sb['label']} vs {sa['label']} (B - A)", "",
-             f"reportable: **{result['reportable']}**", "",
-             "| slice | metric | A | B | delta | p | 95% CI |", "|---|---|---|---|---|---|---|"]
+             f"reportable: **{result['reportable']}**", ""]
+    if warning:
+        lines += [f"> WARNING: {warning}", ""]
+    lines += ["| slice | metric | n | A | B | delta | p | 95% CI |",
+              "|---|---|---|---|---|---|---|---|"]
     for s, block in result["significance"].items():
         for m, v in block["metrics"].items():
             if v["mean_a"] is None:
                 continue
-            lines.append(f"| {s} | {m} | {v['mean_a']:.4f} | {v['mean_b']:.4f} | "
-                         f"{v['delta']:+.4f} | {v['p_value']:.4f} | "
+            lines.append(f"| {s} | {m} | {v['n_paired']} | {v['mean_a']:.4f} | "
+                         f"{v['mean_b']:.4f} | {v['delta']:+.4f} | {v['p_value']:.4f} | "
                          f"[{v['ci95'][0]:+.4f}, {v['ci95'][1]:+.4f}] |")
     d = result["diff"]
     lines += ["", f"fixed: {len(d['fixed'])}, regressed: {len(d['regressed'])}, "
@@ -272,11 +292,13 @@ def cmd_compare(args: argparse.Namespace) -> Any:
 
 
 def cmd_report(args: argparse.Namespace) -> Any:
-    from finder_lab.evaluation.reporting import load_summaries, render_table
+    from finder_lab.evaluation.reporting import check_metric_schemas, load_summaries, render_table
 
     if args.dry_run:
         return {"plan": "report", "table": args.table, "runs": args.runs}
-    md = render_table(args.table, load_summaries(args.runs), args.slice)
+    summaries = load_summaries(args.runs)
+    check_metric_schemas(summaries, args.allow_metric_schema_mismatch)
+    md = render_table(args.table, summaries, args.slice)
     if args.out:
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(md, encoding="utf-8")
@@ -328,14 +350,20 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--a", required=True, help="baseline run dir (e.g. E3)")
     c.add_argument("--b", required=True, help="candidate run dir")
     c.add_argument("--metrics", nargs="+",
-                   default=["recall@10", "ndcg@10", "mrr@10", "hit@10", "cov@10", "allev@10"])
+                   default=["recall@10", "ndcg@10", "mrr@10", "hit@10", "partialcov@10",
+                            "cov@10", "allev@10"])
     c.add_argument("--permutations", type=int, default=10000)
     c.add_argument("--results-dir", default="results")
-    r = add("report", needs_config=False, help="render Tables 1-3 from run summaries")
-    r.add_argument("--table", required=True, choices=["ladder", "filters", "embeddings"])
+    c.add_argument("--allow-metric-schema-mismatch", action="store_true",
+                   help="compare runs from different metric schemas (marked non-reportable)")
+    r = add("report", needs_config=False,
+            help="render Tables 1-3 or the Stage 1 chunking tables from run summaries")
+    r.add_argument("--table", required=True, choices=list(TABLE_CHOICES))
     r.add_argument("--runs", nargs="+", required=True)
     r.add_argument("--slice", default="all", choices=["all", "qualitative", "quantitative"])
     r.add_argument("--out")
+    r.add_argument("--allow-metric-schema-mismatch", action="store_true",
+                   help="render legacy-schema runs; their coverage cells are marked")
     sv = add("serve", help="run the FastAPI POST /query service")
     sv.add_argument("--host", default="127.0.0.1")
     sv.add_argument("--port", type=int, default=8000)
@@ -359,7 +387,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             out = HANDLERS[args.command](load_cfg(args), args)
     except (LeakageError, NetworkDisabledError, IndexAlignmentError, ConfigError,
-            FileNotFoundError) as exc:
+            MetricSchemaError, FileNotFoundError) as exc:
         print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
     if isinstance(out, str):

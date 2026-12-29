@@ -9,9 +9,9 @@ Reproducible financial retrieval and grounded generation on [FinDER](https://hug
 ## AI Engineering Highlights
 
 - **Leak-free splits.** A grouped, deduplicated ~70/30 `dev`/`test` split that can't be overwritten (`split_hash`). All tuning uses `dev`. `tune`/`evaluate --split test` exit 2 (`LeakageError`) unless the config sets `frozen: true`.
-- **Provenance-gated reporting.** Runs record `config_hash`, `corpus_hash`, `split_hash`, model revisions and hardware. Offline stand-ins or an unpinned or mismatched `dataset.revision` force `"reportable": false`.
+- **Provenance-gated reporting.** Runs record `config_hash`, `corpus_hash`, `split_hash`, model revisions, hardware and the `metric_schema` version. Offline stand-ins or an unpinned or mismatched `dataset.revision` force `"reportable": false`. `compare`/`report` refuse runs from an older metric schema.
 - **Paired statistics.** Sign-flip permutation tests (10,000 permutations) and bootstrap 95% CIs against E3, plus fixed/regressed query diffs, for each of the qualitative and quantitative slices.
-- **Failure taxonomy.** One deterministic tag per failed query: `MAPPING_ERROR` → `FILTER_CLIFF` → `CHUNKING_MISS` → `RETRIEVAL_MISS` → `RERANKER_DROP` → `CONTEXT_TRUNCATION` → `GENERATION_FAITHFULNESS` → `NUMERIC_REASONING_FAIL` → `ABSTENTION_ERROR`. Unmapped and ambiguous gold is reported, never scored as irrelevant.
+- **Failure taxonomy.** One deterministic tag per failed query: `MAPPING_ERROR` → `FILTER_CLIFF` → `CHUNKING_MISS` → `RETRIEVAL_MISS` → `RERANKER_DROP` → `CONTEXT_TRUNCATION` → `GENERATION_FAITHFULNESS` → `NUMERIC_REASONING_FAIL` → `ABSTENTION_ERROR`. Unmapped and ambiguous gold is reported explicitly: kept out of chunk-level metrics, counted with zero coverage in PartialCov/Cov/AllEv, never silently scored as irrelevant.
 - **Grounded generation.** Required `[Ref n]` citations and numbers checked against the cited context (±1%). Weak evidence or an LLM timeout leads to abstention, never a 500. At most 2 reformulations.
 
 ## Quickstart
@@ -31,7 +31,7 @@ uv sync --extra dev --extra api --extra data --extra retrieval --extra llm   # r
 
 `uv run finder-lab <command> --config <yaml> [-o key.path=value ...] [--dry-run]`. Configs chain with `extends:`; `--dry-run` prints the resolved plan with no side effects.
 
-Commands: `download`, `inspect-data`, `prepare`, `split`, `chunk`, `index`, `tune`, `evaluate` (`--phase 1|2`, `--split dev|test`), `compare`, `report`, `serve` (`GET /health`, `POST /query`).
+Commands: `download`, `inspect-data`, `prepare`, `split`, `chunk`, `index`, `tune`, `evaluate` (`--phase 1|2`, `--split dev|test`), `compare`, `report` (`--table ladder|filters|embeddings|chunking`), `serve` (`GET /health`, `POST /query`). `compare` and `report` exit 2 (`MetricSchemaError`) on runs not computed under the current metric schema (v2) unless given `--allow-metric-schema-mismatch`.
 
 **Where outputs go:** `artifacts/runs/<run_id>/` (`summary.json`, `run.json`, `config.json`, `per_query.jsonl`, `failures.jsonl`, `failure_audit_sample.jsonl`) plus `results/<run_id>.md`, where `<run_id>` = `<UTC timestamp>_<run_name slug>_<config_hash[:8]>`. Chunks go to `artifacts/chunks/<strategy>/`; indexes to `artifacts/indexes/<strategy>/<strategy>__<text_field>/` (`chunking.max_filings: N` appends `__first<N>`).
 
@@ -43,7 +43,7 @@ Stages 0–4 use `dev` only; `test` is used only after `frozen: true`. `<E3>` an
 |---|---|---|---|
 | **Phase 1 — Retrieval** | | | |
 | 0 Data prep | Pinned FinDER + `10-k.zip` → parsed corpus with mapped evidence → grouped ~70/30 split (seed 42) | `download` → `inspect-data` → `prepare` → `split` | Primary: `data/processed/filings.jsonl`, `queries.jsonl`, `answers.jsonl`, `gold.jsonl`, `splits.json`. Audit: `data/raw/`, `corpus_manifest.json`, `mapping_report.json`. |
-| 1 Chunking | `layout_hybrid` vs `fixed_512`. Both inherit E3 retrieval (untuned BM25 + dense, RRF, no reranker) from [configs/base.yaml](configs/base.yaml). | `chunk` → `index` → `evaluate` → `compare` | Pick on Cov/AllEv/Hit@10. Same `corpus_hash` and `split_hash`. |
+| 1 Chunking | `layout_hybrid` vs `fixed_512`. Both inherit E3 retrieval (untuned BM25 + dense, RRF, no reranker) from [configs/base.yaml](configs/base.yaml). | `chunk` → `index` → `evaluate` → `report --table chunking` + `compare` | Pick on PartialCov/Cov/AllEv@5–50 ([Stage 1](#stage-1-chunking-comparison-dev)). Same `corpus_hash` and `split_hash`. |
 | 2&nbsp;Retriever comparison | E1–E7: BM25, dense, SPLADE, hybrids (RRF, tuned), + reranker; `deterministic` filter | `tune` (E5) → `evaluate` ×7 → `compare` vs E3 | `results/table1_ladder.md`. All runs reportable. |
 | 3 Filters | `text_only` / `deterministic` / `llm_primary` | `evaluate` ×3 | `results/table2_filters.md`. Check Recall-Cliff %; if the ranking reverses, check E3/E5 parity. |
 | 4&nbsp;Embeddings | bge-m3 ×2, `gemini-embedding-2`, `voyage-4-large` | `index` + `evaluate` ×4 | `results/table3_embeddings.md`. Check Truncation %. |
@@ -57,10 +57,13 @@ Stages 0–4 use `dev` only; `test` is used only after `frozen: true`. `<E3>` an
 |---|---|---|
 | `filings.jsonl` | Corpus: parsed 10-K filings extracted from `10-k.zip` | `chunk`, `index`, and linking `gold.jsonl` references to filing spans |
 | `queries.jsonl` | The questions being evaluated | Retrieval and generation |
-| `gold.jsonl` | Retrieval ground truth: the filing and source spans each reference maps to | Chunk-level qrels; citation precision and recall |
+| `gold.jsonl` | Retrieval ground truth: the filing and source spans each reference maps to | Chunk-level qrels; span-based reference coverage; citation precision and recall |
 | `answers.jsonl` | Generation ground truth: the expected final answer, kept apart from queries | Phase 2 only (numeric pass rate, RAGAS) |
 
-Unmapped `gold.jsonl` references have no span in `filings.jsonl`, so no local retriever can find them. They are left out of metric denominators and reported in `excluded_by_reason` instead of being counted as misses, so check `n_excluded_queries` alongside recall.
+Unmapped `gold.jsonl` references have no span in `filings.jsonl`, so no local retriever can find them.
+- **Chunk-level metrics** (Recall, Precision, nDCG, MRR, Hit, MAP) leave them out of the denominators and report them in `excluded_by_reason`.
+- **Reference coverage** (PartialCov, Cov, AllEv) keeps them in the denominator with zero coverage, and reports them in `qrels.references` (`n_unmapped`, `mapping_failure_rate`).
+- Check `n_excluded_queries` and `mapping_failure_rate` alongside recall.
 
 **Config edits:**
 - **Stage 2:** Copy `tuning.json` `overrides` (`index.bm25.k1`, `index.bm25.b`, fusion weights) into `e5_tuned.yaml`, and point `e7_reranked.yaml` at the best of E1–E6.
@@ -81,8 +84,10 @@ for c in layout_hybrid fixed_512; do
   uv run finder-lab index    --config configs/chunking/$c.yaml
   uv run finder-lab evaluate --config configs/chunking/$c.yaml --split dev
 done
+uv run finder-lab report --table chunking --runs artifacts/runs/<fixed_512> artifacts/runs/<layout_hybrid> --out results/stage1_chunking.md
 uv run finder-lab compare --a artifacts/runs/<fixed_512> --b artifacts/runs/<layout_hybrid> \
-  --metrics cov@10 allev@10 hit@10 recall@10 ndcg@10
+  --metrics partialcov@5 partialcov@10 partialcov@20 partialcov@50 cov@5 cov@10 cov@20 cov@50 \
+            allev@5 allev@10 allev@20 allev@50 recall@10 precision@10 ndcg@10 mrr@10 hit@10
 
 # Stage 2: retriever comparison, E1–E7 (dev)
 uv run finder-lab index --config configs/retrieval/e6_splade_dense.yaml   # adds SPLADE to the shared index
@@ -116,8 +121,12 @@ uv run finder-lab serve    --config configs/generation/rag_baseline.yaml --port 
 ## Metrics & Definitions
 
 Every metric is implemented in [src/finder_lab/](src/finder_lab) or named in the spec.
-- Relevance is binary per chunk. R = chunks overlapping evaluable gold spans by ≥ `min_overlap_chars` (20).
+- Chunk-level relevance is binary. R = chunks overlapping evaluable gold spans by ≥ `min_overlap_chars` (20).
+- Reference coverage (PartialCov/Cov/AllEv) is span-based. See [docs/Retrieval_Metrics.md](docs/Retrieval_Metrics.md#7-how-finder-lab-computes-span-coverage).
 - Scores are per-query means for k ∈ {5, 10, 20, 50}, on the `all`, `qualitative` and `quantitative` slices.
+- Each metric is averaged over the queries that define it.
+  - Chunk metrics need chunk-level labels.
+  - Coverage metrics need at least one gold reference.
 
 **Retrieval (Phase 1)**
 
@@ -129,8 +138,9 @@ Every metric is implemented in [src/finder_lab/](src/finder_lab) or named in the
 | MRR@10 | 1 / rank of the first relevant chunk in the top 10 | ↑ | |
 | Hit@k | 1 if any relevant chunk is in the top k | ↑ | |
 | MAP@k | Σ Precision@i · rel(i) for i ≤ k, / min(R, k) | ↑ | |
-| Cov@k | Share of evidence items with a relevant chunk in the top k | ↑ | Insensitive to chunk size. |
-| AllEv@k | 1 if every evidence item is covered in the top k | ↑ | `allev@10 < 1` marks a failure. |
+| PartialCov@k | Mean over references of coverage(R) = \|∪ (top-k chunk spans ∩ R)\| / \|R\| | ↑ | Span union, so overlaps and redundant chunks add nothing. Metric schema v2. |
+| Cov@k | (references with coverage(R) = 1) / references | ↑ | Strict: 100% of the reference text. Always ≤ PartialCov@k. v1 used reference-hit. |
+| AllEv@k | 1 if every reference has coverage(R) = 1 | ↑ | `allev@10 < 1` marks a failure. |
 
 **Statistical & diagnostics**
 
@@ -141,7 +151,8 @@ Every metric is implemented in [src/finder_lab/](src/finder_lab) or named in the
 | 95% CI | Bootstrap percentile interval of the mean paired Δ | excludes 0 | |
 | Fixed / regressed / persistent misses | `allev@10` pass or fail in A versus B | more fixed | `compare` diff |
 | Failure tags | One tag per failed query, by the precedence above | ↓ | `CHUNKING_MISS`: best chunk coverage < 0.5. |
-| Qrels coverage | `n_evaluable_queries`, `n_excluded_queries`, `n_evidence_excluded`, `excluded_by_reason` | ↓ excluded | Reasons: unmapped, unreviewed-fuzzy, ambiguous, `filing_not_indexed`, `no_overlapping_chunk`. |
+| Qrels coverage | `n_evaluable_queries`, `n_excluded_queries`, `n_evidence_excluded`, `excluded_by_reason` | ↓ excluded | Reasons: unmapped, unreviewed-fuzzy, ambiguous, `zero_length`, `filing_not_indexed`, `no_overlapping_chunk`. |
+| Reference mapping | `qrels.references`: `n_references`, `n_mapped`, `n_unmapped`, `mapping_failure_rate`, `mapping_failures_by_reason`, `coverage_basis`, `n_coverage_queries`, `n_queries_all_unmapped` | ↓ failures | Per query: `reference_coverage` lists each reference's mapping status and coverage at every k. |
 | Fallback % (`fallback_rate`) | Queries where the zero-hit filter fallback fired | ↓ | |
 | Filter-applied rate (`filter_applied_rate`) | Queries with a metadata filter applied | context | |
 | Recall-Cliff % (`recall_cliff_rate`) | A hard filter (no fallback) masked out a relevant chunk | ↓ | |
@@ -180,10 +191,16 @@ uv run finder-lab report --table embeddings --runs artifacts/runs/<voyage_4_larg
 
 ### Stage 1: Chunking comparison (`dev`)
 
-| Chunking | Cov@10 | AllEv@10 | Hit@10 | R@10 | nDCG@10 | MRR@10 | p95 ms | run_id | reportable |
-|---|---|---|---|---|---|---|---|---|---|
-| `layout_hybrid` | — | — | — | — | — | — | — | — | — |
-| `fixed_512` | — | — | — | — | — | — | — | — | — |
+| Chunking | PartialCov@5 | PartialCov@10 | PartialCov@20 | PartialCov@50 | Cov@5 | Cov@10 | Cov@20 | Cov@50 | AllEv@5 | AllEv@10 | AllEv@20 | AllEv@50 | run_id | reportable |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| fixed_512 | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
+| layout_hybrid | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
+| Δ Layout − Fixed | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
+
+| Chunking | R@10 | P@10 | nDCG@10 | MRR@10 | Hit@10 | p95 ms | run_id | reportable |
+|---|---|---|---|---|---|---|---|---|
+| fixed_512 | — | — | — | — | — | — | — | — |
+| layout_hybrid | — | — | — | — | — | — | — | — |
 
 ### Stage 2: Table 1 — E1–E7 retrieval ladder (`dev`)
 

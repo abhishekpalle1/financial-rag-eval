@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 from conftest import run_cli
 from finder_lab.config import load_config
 from finder_lab.evaluation.runner import non_reportable_reasons
-from finder_lab.utils.io import read_json, read_jsonl
+from finder_lab.utils.io import read_json, read_jsonl, write_json
 
 
 def _out(capsys) -> dict:
@@ -42,6 +43,15 @@ def test_full_flow(workspace: Path, smoke_cfg_path: Path, capsys):
     assert summary["reportable"] is False and summary["split"] == "dev"
     rows = read_jsonl(e3_dir / "per_query.jsonl")
     assert rows and all(r["query_id"] for r in rows)
+    assert summary["metric_schema"]["version"] == 2
+    refs = summary["qrels"]["references"]
+    assert refs["n_references"] >= len(rows) and refs["coverage_basis"].get("alnum", 0) > 0
+    assert refs["n_mapped"] + refs["n_unmapped"] == refs["n_references"]
+    for r in rows:
+        assert len(r["reference_coverage"]) >= 1
+        for k in (5, 10, 20, 50):
+            p, c = r["metrics"][f"partialcov@{k}"], r["metrics"][f"cov@{k}"]
+            assert 0.0 <= c <= p <= 1.0 and r["metrics"][f"allev@{k}"] in (0.0, 1.0)
 
     assert run_cli("evaluate", *cfg, "-o", "retrieval.rung=E1", "-o", "retrieval.components=[bm25]",
                    "--split", "dev") == 0
@@ -65,6 +75,29 @@ def test_full_flow(workspace: Path, smoke_cfg_path: Path, capsys):
     capsys.readouterr()
     text = table.read_text(encoding="utf-8")
     assert "| E1 smoke_fixture †" in text and "| E3 smoke_fixture †" in text
+
+    assert run_cli("report", "--table", "chunking", "--runs", e1_dir, e3_dir) == 0
+    stage1 = capsys.readouterr().out
+    assert "Stage 1A" in stage1 and "Stage 1B" in stage1 and "| Δ " in stage1
+
+    # a summary without metric_schema is a v1 (reference-hit Cov/AllEv) run
+    legacy_dir = workspace / "legacy_run"
+    shutil.copytree(e1_dir, legacy_dir)
+    legacy = read_json(legacy_dir / "summary.json")
+    del legacy["metric_schema"]
+    write_json(legacy_dir / "summary.json", legacy)
+    legacy_cmp = ("compare", "--a", legacy_dir, "--b", e3_dir, "--permutations", "50",
+                  "--results-dir", res_dir)
+    assert run_cli(*legacy_cmp) == 2
+    assert "MetricSchemaError" in capsys.readouterr().err
+    assert run_cli("report", "--table", "ladder", "--runs", legacy_dir, e3_dir) == 2
+    assert "MetricSchemaError" in capsys.readouterr().err
+    assert run_cli(*legacy_cmp, "--allow-metric-schema-mismatch") == 0
+    md = Path(_out(capsys)["output"]).read_text(encoding="utf-8")
+    assert "WARNING: metric schema mismatch" in md and "reportable: **False**" in md
+    assert run_cli("report", "--table", "ladder", "--runs", legacy_dir, e3_dir,
+                   "--allow-metric-schema-mismatch") == 0
+    assert "‡" in capsys.readouterr().out
 
     assert run_cli("evaluate", *cfg, "--phase", "2", "--split", "dev") == 0
     gen = _out(capsys)

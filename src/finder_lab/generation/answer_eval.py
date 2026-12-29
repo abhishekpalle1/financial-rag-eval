@@ -8,6 +8,7 @@ from typing import Any
 
 from finder_lab.config import ExperimentConfig
 from finder_lab.evaluation import failure_analysis as fa
+from finder_lab.evaluation.metrics import METRIC_SCHEMA
 from finder_lab.evaluation.qrels import QueryQrels, qrels_report
 from finder_lab.evaluation.runner import (
     corpus_manifest,
@@ -137,6 +138,7 @@ def evaluate_generation(
         "label": cfg.run_name,
         "phase": 2,
         "split": split,
+        "metric_schema": METRIC_SCHEMA,
         "reportable": not reasons,
         "non_reportable_reasons": reasons,
         "qrels": qrels_report({q.query_id: qrels[q.query_id] for q in queries if q.query_id in qrels}),

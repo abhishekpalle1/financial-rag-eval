@@ -46,6 +46,14 @@ def load_filings(cfg: ExperimentConfig) -> list[Filing]:
     return read_jsonl(processed_paths(cfg)["filings"], Filing)
 
 
+def load_filing_texts(cfg: ExperimentConfig, filing_ids: set[str]) -> dict[str, str]:
+    """Stream ``filings.jsonl`` and keep only the text of the requested filings."""
+    path = processed_paths(cfg)["filings"]
+    if not path.exists():
+        return {}
+    return {r["filing_id"]: r["text"] for r in iter_jsonl(path) if r["filing_id"] in filing_ids}
+
+
 def load_queries(cfg: ExperimentConfig) -> list[Query]:
     return read_jsonl(processed_paths(cfg)["queries"], Query)
 

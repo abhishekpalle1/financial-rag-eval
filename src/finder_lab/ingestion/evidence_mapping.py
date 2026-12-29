@@ -23,7 +23,8 @@ import numpy as np
 from finder_lab.config import MappingConfig
 from finder_lab.schemas import Filing, Gold, MappingStatus, Span
 
-_ALNUM_RUN = re.compile(r"[^\W_]+", re.UNICODE)
+ALNUM_RUN = re.compile(r"[^\W_]+", re.UNICODE)  # also the content unit of span coverage
+_ALNUM_RUN = ALNUM_RUN
 _SEGMENT_SPLIT = re.compile(r"\n+|(?<=[.;:])\s+")
 _SHINGLE_SAMPLE_MOD = 8
 MIN_REFERENCE_CHARS = 20

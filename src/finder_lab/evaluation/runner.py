@@ -13,7 +13,13 @@ from typing import Any
 
 from finder_lab.config import ExperimentConfig
 from finder_lab.evaluation import failure_analysis as fa
-from finder_lab.evaluation.metrics import mean_metrics, metric_ks, missing_evidence, query_metrics
+from finder_lab.evaluation.metrics import (
+    METRIC_SCHEMA,
+    mean_metrics,
+    metric_ks,
+    missing_evidence,
+    query_metrics,
+)
 from finder_lab.evaluation.qrels import QueryQrels, qrels_report
 from finder_lab.evaluation.splits import guard_split
 from finder_lab.indexing.store import IndexBundle, slug
@@ -86,6 +92,27 @@ def is_quantitative(q: Query, slice_field: str) -> bool:
     return bool(getattr(q, slice_field, False))
 
 
+def reference_rows(
+    retrieved: list[str], qrels: QueryQrels, k_values: list[int]
+) -> list[dict[str, Any]]:
+    """Per-reference span coverage at every k (mapping failures are listed with coverage 0)."""
+    tops = {k: frozenset(retrieved[:k]) for k in metric_ks(k_values)}
+    return [
+        {
+            "evidence_id": r.evidence_id,
+            "filing_id": r.filing_id,
+            "status": r.status,
+            "mapped": r.mapped,
+            "failure_reason": r.failure_reason,
+            "basis": r.basis,
+            "content_chars": r.n_chars,
+            "n_occurrences": len(r.occurrences),
+            "coverage": {str(k): round(r.coverage(top)[0], 6) for k, top in tops.items()},
+        }
+        for r in qrels.references
+    ]
+
+
 def per_query_row(
     q: Query,
     res: RetrievalResult,
@@ -129,6 +156,8 @@ def per_query_row(
         "retrieved_scores": [round(h.score, 6) for h in res.hits],
         "first_stage_ids": res.first_stage_ids[: max(cfg.retrieval.candidate_depth, REPORT_K)],
         "missing_evidence": missing,
+        "first_stage_missing_evidence": missing_evidence(res.first_stage_ids, qrels, REPORT_K),
+        "reference_coverage": reference_rows(retrieved, qrels, cfg.evaluation.k_values),
         "metrics": query_metrics(retrieved, qrels, cfg.evaluation.k_values),
         "filter_spec": res.filter_spec.model_dump(mode="json"),
         "filter_applied": res.filter_applied,
@@ -159,6 +188,7 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         }
         return {
             "n_queries": n,
+            "n_chunk_metric_queries": sum("recall@10" in r["metrics"] for r in sub),
             "metrics": mean_metrics([r["metrics"] for r in sub]),
             "fallback_rate": sum(r["fallback_triggered"] for r in sub) / n if n else None,
             "filter_applied_rate": sum(r["filter_applied"] for r in sub) / n if n else None,
@@ -175,7 +205,9 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def compact_markdown(summary: dict[str, Any]) -> str:
-    keys = ["recall@10", "precision@10", "ndcg@10", "mrr@10", "hit@10", "cov@10", "allev@10"]
+    keys = ["recall@10", "precision@10", "ndcg@10", "mrr@10", "hit@10", "partialcov@10", "cov@10",
+            "allev@10"]
+    refs = summary["qrels"]["references"]
     lines = [
         f"# Run {summary['run_id']}",
         "",
@@ -183,8 +215,12 @@ def compact_markdown(summary: dict[str, Any]) -> str:
         f"- filter_mode: `{summary['filter_mode']}`  text_field: `{summary['text_field']}`",
         f"- reportable: **{summary['reportable']}**"
         + ("" if summary["reportable"] else f" ({'; '.join(summary['non_reportable_reasons'])})"),
-        f"- qrels: {summary['qrels']['n_evaluable_queries']} evaluable queries, "
-        f"{summary['qrels']['n_excluded_queries']} excluded (no mapped evidence)",
+        f"- metric schema: v{summary['metric_schema']['version']} "
+        f"({summary['metric_schema']['coverage']})",
+        f"- qrels: {refs['n_coverage_queries']} queries with references "
+        f"({summary['qrels']['n_evaluable_queries']} with chunk relevance labels); "
+        f"{refs['n_unmapped']}/{refs['n_references']} references failed mapping "
+        "(zero coverage)",
         "",
         "| slice | n | " + " | ".join(keys) + " | fallback % | cliff % | p95 ms |",
         "|---" * (len(keys) + 5) + "|",
@@ -226,7 +262,7 @@ def evaluate_retrieval(
     rows: list[dict[str, Any]] = []
     for q in queries:
         qq = qrels.get(q.query_id)
-        if qq is None or not qq.evaluable:
+        if qq is None or not (qq.coverage_evaluable or qq.evaluable):
             continue
         res = pipeline.search(q.text, k, q.filter_spec)
         rows.append(per_query_row(q, res, qq, bundle, cfg, reranked))
@@ -245,6 +281,8 @@ def evaluate_retrieval(
         "retriever": pipeline.name,
         "filter_mode": cfg.filter.mode.value,
         "text_field": bundle.text_field,
+        "chunking": cfg.chunking.strategy,
+        "metric_schema": METRIC_SCHEMA,
         "reportable": not reasons,
         "non_reportable_reasons": reasons,
         "qrels": qrels_report({q.query_id: qrels[q.query_id] for q in queries if q.query_id in qrels}),

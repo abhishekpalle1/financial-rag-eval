@@ -100,3 +100,30 @@ def test_significance():
     rows_b = [{"query_id": f"q{i}", "quantitative": i < 5, "metrics": {"m": 1.0}} for i in range(10)]
     out = compare_runs(rows_a, rows_b, ["m"], 500, "quantitative")
     assert out["n_paired"] == 5 and out["metrics"]["m"]["delta"] == 1.0
+
+
+def test_compare_runs_pairs_each_metric_on_queries_defining_it():
+    # q1's references all failed mapping: it has coverage metrics but no chunk metrics
+    rows_a = [{"query_id": "q0", "metrics": {"recall@10": 0.0, "cov@10": 0.0}},
+              {"query_id": "q1", "metrics": {"cov@10": 0.0}}]
+    rows_b = [{"query_id": "q0", "metrics": {"recall@10": 1.0, "cov@10": 1.0}},
+              {"query_id": "q1", "metrics": {"cov@10": 0.0}}]
+    out = compare_runs(rows_a, rows_b, ["recall@10", "cov@10"], 200)
+    assert out["n_paired"] == 2
+    assert out["metrics"]["recall@10"]["n_paired"] == 1
+    assert out["metrics"]["recall@10"]["delta"] == 1.0
+    assert out["metrics"]["cov@10"]["n_paired"] == 2
+    assert out["metrics"]["cov@10"]["delta"] == 0.5
+
+
+def test_tags_for_unmapped_and_partially_covered_references():
+    r = row(excluded_evidence=[["q1:1", "unmapped"]], missing_evidence=["q1:0", "q1:1"])
+    assert classify(r) == "MAPPING_ERROR"
+    # a chunk of the reference reached the first stage, but the reference was never fully covered
+    r = row(first_stage=["gold"], first_stage_missing_evidence=["q1:0"])
+    assert classify(r) == "RETRIEVAL_MISS"
+    r = row(first_stage=["gold"], reranked=True, first_stage_missing_evidence=["q1:0"])
+    assert classify(r) == "RETRIEVAL_MISS"
+    # first stage covered it completely; the reranker pushed part of it out of the top k
+    r = row(first_stage=["gold"], reranked=True, first_stage_missing_evidence=[])
+    assert classify(r) == "RERANKER_DROP"

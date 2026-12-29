@@ -11,6 +11,8 @@ from collections import Counter, defaultdict
 from collections.abc import Sequence
 from typing import Any
 
+from finder_lab.evaluation.qrels import MAPPING_FAILURE_REASONS
+
 PRECEDENCE = [
     "MAPPING_ERROR",
     "FILTER_CLIFF",
@@ -27,25 +29,35 @@ PRECEDENCE = [
 def candidate_tags(row: dict[str, Any], chunking_miss_threshold: float = 0.5) -> list[str]:
     """All applicable tags for a per-query row (see ``runner.per_query_row``), in precedence order.
 
-    Retrieval tags are evaluated over the evidence missing at the reporting cutoff; generation tags
-    come from optional Phase 2 fields (``faithfulness_ok``, ``numeric_ok``, ``abstention_ok``).
+    Retrieval tags are evaluated over the evidence missing at the reporting cutoff (not completely
+    covered); a missing reference is a RERANKER_DROP only when the first-stage top k covered it
+    completely. Generation tags come from optional Phase 2 fields (``faithfulness_ok``,
+    ``numeric_ok``, ``abstention_ok``).
     """
     tags: list[str] = []
     missing = frozenset(row.get("missing_evidence", []))
     evidence = [e for e in row.get("evidence", []) if e["evidence_id"] in missing]
+    unmapped_missing = [
+        reason for eid, reason in row.get("excluded_evidence", [])
+        if eid in missing and reason in MAPPING_FAILURE_REASONS
+    ]
     first_stage = frozenset(row.get("first_stage_ids", [])[: row.get("k", 10)])
+    first_stage_missing = row.get("first_stage_missing_evidence")
     reranked = bool(row.get("reranked"))
-    if any(e["status"] in ("fuzzy", "ambiguous") for e in evidence):
+    if unmapped_missing or any(e["status"] in ("fuzzy", "ambiguous") for e in evidence):
         tags.append("MAPPING_ERROR")
     if row.get("recall_cliff"):
         tags.append("FILTER_CLIFF")
     if any(e["best_coverage"] < chunking_miss_threshold for e in evidence):
         tags.append("CHUNKING_MISS")
     for e in evidence:
-        in_first = any(c in first_stage for c in e["chunk_ids"])
-        if not in_first:
+        if first_stage_missing is not None:
+            in_first = e["evidence_id"] not in first_stage_missing
+        else:  # rows written before span coverage
+            in_first = any(c in first_stage for c in e["chunk_ids"])
+        if not in_first or not reranked:
             tags.append("RETRIEVAL_MISS")
-        elif reranked:
+        else:
             tags.append("RERANKER_DROP")
     if row.get("relevant_truncated") or row.get("context_truncated"):
         tags.append("CONTEXT_TRUNCATION")
