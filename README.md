@@ -122,7 +122,7 @@ uv run finder-lab serve    --config configs/generation/rag_baseline.yaml --port 
 
 Every metric is implemented in [src/finder_lab/](src/finder_lab) or named in the spec.
 - Chunk-level relevance is binary. R = chunks overlapping evaluable gold spans by ≥ `min_overlap_chars` (20).
-- Reference coverage (PartialCov/Cov/AllEv) is span-based. See [docs/Retrieval_Metrics.md](docs/Retrieval_Metrics.md#7-how-finder-lab-computes-span-coverage).
+- Reference coverage (PartialCov/Cov/AllEv) is span-based. See [docs/Retrieval Metrics.md](docs/Retrieval%20Metrics.md#7-how-finder-lab-computes-span-coverage).
 - Scores are per-query means for k ∈ {5, 10, 20, 50}, on the `all`, `qualitative` and `quantitative` slices.
 - Each metric is averaged over the queries that define it.
   - Chunk metrics need chunk-level labels.
