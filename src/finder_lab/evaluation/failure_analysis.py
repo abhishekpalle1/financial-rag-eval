@@ -31,8 +31,9 @@ def candidate_tags(row: dict[str, Any], chunking_miss_threshold: float = 0.5) ->
 
     Retrieval tags are evaluated over the evidence missing at the reporting cutoff (not completely
     covered); a missing reference is a RERANKER_DROP only when the first-stage top k covered it
-    completely. Generation tags come from optional Phase 2 fields (``faithfulness_ok``,
-    ``numeric_ok``, ``abstention_ok``).
+    completely. Generation tags come from Phase 2 judge fields (``faithfulness`` < 1; a
+    quantitative answer judged incorrect; an abstention although the supplied context covered all
+    evidence) or the legacy v1 flags (``faithfulness_ok``, ``numeric_ok``, ``abstention_ok``).
     """
     tags: list[str] = []
     missing = frozenset(row.get("missing_evidence", []))
@@ -61,11 +62,15 @@ def candidate_tags(row: dict[str, Any], chunking_miss_threshold: float = 0.5) ->
             tags.append("RERANKER_DROP")
     if row.get("relevant_truncated") or row.get("context_truncated"):
         tags.append("CONTEXT_TRUNCATION")
-    if row.get("faithfulness_ok") is False:
+    faith = row.get("faithfulness")
+    if row.get("faithfulness_ok") is False or (faith is not None and faith < 1.0):
         tags.append("GENERATION_FAITHFULNESS")
-    if row.get("numeric_ok") is False:
+    wrong_numeric = (row.get("outcome") == "answered" and row.get("quantitative")
+                     and row.get("answer_correct") == 0)
+    if row.get("numeric_ok") is False or wrong_numeric:
         tags.append("NUMERIC_REASONING_FAIL")
-    if row.get("abstention_ok") is False:
+    covered = (row.get("context_coverage") or {}).get("allev") == 1.0
+    if row.get("abstention_ok") is False or (row.get("outcome") == "abstained" and covered):
         tags.append("ABSTENTION_ERROR")
     found = frozenset(tags)
     return [t for t in PRECEDENCE if t in found]
@@ -78,7 +83,9 @@ def classify(row: dict[str, Any], chunking_miss_threshold: float = 0.5) -> str |
 
 def is_failure(row: dict[str, Any], metric: str = "allev@10") -> bool:
     gen_fail = any(row.get(f) is False for f in ("faithfulness_ok", "numeric_ok", "abstention_ok"))
-    return row["metrics"].get(metric, 0.0) < 1.0 or gen_fail
+    faith = row.get("faithfulness")
+    judged_fail = row.get("answer_correct") == 0 or (faith is not None and faith < 1.0)
+    return row["metrics"].get(metric, 0.0) < 1.0 or gen_fail or judged_fail
 
 
 def tag_counts(rows: Sequence[dict[str, Any]]) -> dict[str, int]:

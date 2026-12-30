@@ -258,6 +258,8 @@ Evaluate candidate embedding models across the exact same frozen chunks while ho
 
 **Phase 2 Generation & Judge Metrics:** Pair RAGAS (`Context Recall`, `Faithfulness`, `Answer Correctness`) with deterministic numeric tolerance checks (exact/relative error pass rate, e.g., ±1% or exact dollar/unit match), citation precision/recall against mapped gold spans, mis-citation and ungrounded-extrapolation rates, abstention accuracy / false-abstention rate, and `POST /query` `p50`/`p95` latency plus timeout/fallback counts.
 
+> **Implementation note (generation eval schema v2):** The implemented Phase 2 evaluation replaces the metrics above. One shared LLM judge call per generated answer scores **Answer Correctness** (numeric checks are part of the rubric) and **Faithfulness** (claim-level support computed against the exact generator context). Citation Alignment, Abstention Rate (with reasons), Context PartialCov/Cov/AllEv, p50/p95 latency, token cost and Error Rate are computed locally. RAGAS is not used. See [Generation_Evaluation.md](Generation_Evaluation.md).
+
 ## Table 1: Stage 2 Retrieval Ladder (E1–E7)
 
 | Experiment | R@10 | P@10 | nDCG@10 | MRR@10 | Hit@10 | Cov@10 | AllEv@10 | Fallback % | p95 ms |
@@ -334,6 +336,8 @@ Answer generation is validated against ground-truth pairs on the test split usin
 - **RAGAS framework:** Measure Context Recall, Faithfulness, and Answer Correctness across qualitative and quantitative queries.  
 - **Deterministic numeric tolerance checks:** On quantitative questions, extract numerical outputs and compare against gold values within configurable relative/absolute tolerance thresholds (e.g., ±1% margin or exact dollar match).  
 - **Citation audit & error analysis:** Evaluate citation precision and recall against mapped gold spans; systematically log hallucination, ungrounded extrapolation, and mis-citation failures for continuous diagnostics.
+
+> **Implementation note:** Superseded by the shared-judge design in [Generation_Evaluation.md](Generation_Evaluation.md). Tuning and debugging use `dev`. `test` runs require a frozen config.
 
 ---
 

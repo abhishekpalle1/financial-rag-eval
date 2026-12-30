@@ -3,16 +3,25 @@
 ``GeminiClient`` is lazy and network-gated (``FINDER_ALLOW_NETWORK=1`` plus ``GEMINI_API_KEY``).
 ``ScriptedLLMClient`` and ``OfflineExtractiveClient`` are deterministic offline clients for tests
 and dry runs; their outputs are never reportable generation results.
+
+Every client appends one record per ``generate`` call to ``usage_log`` (see ``usage_record``) so
+evaluation can count paid calls, cache hits and tokens. ``CachedLLMClient`` wraps any client with a
+file cache keyed by the exact request (model parameters, system prompt, prompt and schema).
 """
 
 from __future__ import annotations
 
 import concurrent.futures as cf
+import json
+import os
 import re
+import time
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
 from finder_lab.utils.env import require_env, require_network
+from finder_lab.utils.hashing import hash_obj
 from finder_lab.utils.tokenization import lexical_tokens
 
 T = TypeVar("T")
@@ -37,6 +46,7 @@ class LLMRateLimitError(LLMError):
 
 class LLMClient(Protocol):
     name: str
+    usage_log: list[dict[str, Any]]
 
     def generate(
         self,
@@ -45,6 +55,43 @@ class LLMClient(Protocol):
         json_schema: dict[str, Any] | None = None,
         timeout_s: float | None = None,
     ) -> str: ...
+
+
+def usage_record(
+    model: str,
+    *,
+    billable: bool,
+    status: str = "ok",
+    input_tokens: int | None = None,
+    output_tokens: int | None = None,
+    other_tokens: int | None = None,
+    latency_ms: float | None = None,
+    cached: bool = False,
+    thinking_tokens: int | None = None,
+) -> dict[str, Any]:
+    """One LLM request. ``billable`` marks a request sent to a paid API (cache hits and offline
+    stand-ins are not); ``None`` token counts mean the provider did not report usage.
+    ``output_tokens`` excludes ``thinking_tokens`` (Gemini reports them separately), so each
+    billed token is counted exactly once."""
+    return {
+        "model": model,
+        "billable": billable,
+        "cached": cached,
+        "status": status,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "thinking_tokens": thinking_tokens,
+        "other_tokens": other_tokens,
+        "latency_ms": None if latency_ms is None else round(latency_ms, 3),
+    }
+
+
+def _status(exc: BaseException) -> str:
+    if isinstance(exc, LLMTimeoutError):
+        return "timeout"
+    if isinstance(exc, LLMRateLimitError):
+        return "rate_limited"
+    return "error"
 
 
 def call_with_timeout(fn: Callable[[], T], timeout_s: float | None) -> T:
@@ -67,6 +114,7 @@ class GeminiClient:  # pragma: no cover - remote API
         self.temperature = temperature
         self.max_output = max_output
         self._client = None
+        self.usage_log: list[dict[str, Any]] = []
 
     def _get(self):
         if self._client is None:
@@ -90,42 +138,81 @@ class GeminiClient:  # pragma: no cover - remote API
             cfg["response_mime_type"] = "application/json"
             cfg["response_json_schema"] = json_schema
 
-        def _call() -> str:
-            resp = self._get().models.generate_content(
+        def _call() -> Any:
+            return self._get().models.generate_content(
                 model=self.model, contents=prompt, config=types.GenerateContentConfig(**cfg)
             )
-            return resp.text or ""
 
+        t0 = time.perf_counter()
         try:
-            return call_with_timeout(_call, timeout_s)
+            resp = call_with_timeout(_call, timeout_s)
         except errors.APIError as exc:
-            if getattr(exc, "code", None) == 429:
+            rate_limited = getattr(exc, "code", None) == 429
+            # A 429 is rejected before inference; other failures may still be billed (unknown).
+            self.usage_log.append(usage_record(
+                self.model, billable=not rate_limited,
+                status="rate_limited" if rate_limited else "error",
+                latency_ms=(time.perf_counter() - t0) * 1000))
+            if rate_limited:
                 raise LLMRateLimitError(str(exc)) from exc
             raise LLMError(str(exc)) from exc
+        except LLMError as exc:
+            self.usage_log.append(usage_record(self.model, billable=True, status=_status(exc),
+                                               latency_ms=(time.perf_counter() - t0) * 1000))
+            raise
+        um = getattr(resp, "usage_metadata", None)
+        thinking = other = None
+        if um is not None:
+            # candidates_token_count excludes thoughts; both are billed at the output rate on
+            # the Gemini Developer API, priced once each via thinking_per_1m_tokens.
+            thinking = getattr(um, "thoughts_token_count", None) or 0
+            other = getattr(um, "tool_use_prompt_token_count", None) or 0
+        self.usage_log.append(usage_record(
+            self.model, billable=True,
+            input_tokens=getattr(um, "prompt_token_count", None) if um is not None else None,
+            output_tokens=getattr(um, "candidates_token_count", None) if um is not None else None,
+            thinking_tokens=thinking, other_tokens=other,
+            latency_ms=(time.perf_counter() - t0) * 1000))
+        return resp.text or ""
 
 
 class ScriptedLLMClient:
-    """Returns queued responses (or a callable's output) and records every prompt."""
+    """Returns queued responses (or a callable's output) and records every prompt.
+
+    ``usage`` (token counts) simulates a billed provider; without it calls are non-billable unless
+    ``billable=True``, which simulates a provider that does not report usage."""
 
     def __init__(
         self,
         responses: Sequence[str | Exception] | Callable[[str], str] = (),
         name: str = "scripted",
         delay_s: float = 0.0,
+        usage: dict[str, int] | None = None,
+        billable: bool | None = None,
     ):
         self.name = name
         self._fn = responses if callable(responses) else None
         self._queue = [] if callable(responses) else list(responses)
         self.delay_s = delay_s
+        self.usage = usage
+        self.billable = usage is not None if billable is None else billable
         self.calls: list[dict[str, Any]] = []
+        self.usage_log: list[dict[str, Any]] = []
 
     def generate(self, prompt, system=None, json_schema=None, timeout_s=None) -> str:
         self.calls.append({"prompt": prompt, "system": system, "json_schema": json_schema})
+        try:
+            out = self._generate(prompt, timeout_s)
+        except LLMError as exc:
+            self.usage_log.append(
+                usage_record(self.name, billable=self.billable, status=_status(exc)))
+            raise
+        self.usage_log.append(usage_record(self.name, billable=self.billable, **(self.usage or {})))
+        return out
 
+    def _generate(self, prompt: str, timeout_s: float | None) -> str:
         def _call() -> str:
             if self.delay_s:
-                import time
-
                 time.sleep(self.delay_s)
             if self._fn is not None:
                 return self._fn(prompt)
@@ -152,8 +239,10 @@ class OfflineExtractiveClient:
 
     def __init__(self, min_overlap: int = 2):
         self.min_overlap = min_overlap
+        self.usage_log: list[dict[str, Any]] = []
 
     def generate(self, prompt, system=None, json_schema=None, timeout_s=None) -> str:
+        self.usage_log.append(usage_record(self.name, billable=False))
         q_match = re.search(r"^Question:\s*(.+)$", prompt, re.M)
         question = q_match.group(1) if q_match else ""
         q_terms = frozenset(lexical_tokens(question))
@@ -172,6 +261,50 @@ class OfflineExtractiveClient:
         if best is None or best[0] < self.min_overlap:
             return REFUSAL_TEXT
         return f"{best[2]} [Ref {best[1]}]"
+
+
+class CachedLLMClient:
+    """File cache around a client. The key hashes ``namespace``, ``params`` (provider, model,
+    temperature, output limit, prompt/schema versions, ...) and the exact system prompt, prompt and
+    JSON schema, so any change to inputs or model settings misses. Failures are never cached; a
+    hit is logged as ``cached`` and non-billable."""
+
+    def __init__(
+        self, inner: LLMClient, cache_dir: str | Path, namespace: str, params: dict[str, Any]
+    ):
+        self.inner = inner
+        self.name = inner.name
+        self.dir = Path(cache_dir) / namespace
+        self.namespace = namespace
+        self.params = params
+        self.usage_log: list[dict[str, Any]] = []
+
+    def key(self, prompt: str, system: str | None, json_schema: dict[str, Any] | None) -> str:
+        return hash_obj({"namespace": self.namespace, "params": self.params, "system": system,
+                         "prompt": prompt, "json_schema": json_schema}, length=32)
+
+    def generate(self, prompt, system=None, json_schema=None, timeout_s=None) -> str:
+        key = self.key(prompt, system, json_schema)
+        path = self.dir / key[:2] / f"{key}.json"
+        if path.exists():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self.usage_log.append({**data["usage"], "billable": False, "cached": True,
+                                   "latency_ms": None})
+            return data["text"]
+        n0 = len(self.inner.usage_log)
+        try:
+            text = self.inner.generate(prompt, system, json_schema, timeout_s)
+        finally:
+            self.usage_log.extend(self.inner.usage_log[n0:])
+        usage = self.inner.usage_log[-1] if len(self.inner.usage_log) > n0 else usage_record(
+            self.name, billable=False)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps({"key": key, "namespace": self.namespace, "params": self.params,
+                                   "text": text, "usage": usage}, ensure_ascii=False),
+                       encoding="utf-8")
+        os.replace(tmp, path)
+        return text
 
 
 def build_llm_client(provider: str, model: str, temperature: float = 0.0, max_output: int = 1024) -> LLMClient:

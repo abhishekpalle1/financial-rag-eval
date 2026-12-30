@@ -1,7 +1,8 @@
-"""Render spec Tables 1-3 and the Stage 1 chunking tables from run ``summary.json`` files. Cells
-without a run stay as an em dash; runs that used offline stand-in components are flagged and must
-not be cited as results. Summaries from an older metric schema (reference-hit Cov/AllEv) are
-refused unless explicitly allowed, and their coverage cells are then marked."""
+"""Render spec Tables 1-3, the Stage 1 chunking tables and the Stage 6 generation table from run
+``summary.json`` files. Cells without a run stay as an em dash; non-reportable runs (offline
+stand-ins, incomplete judging, ...) are flagged and must not be cited as results. Summaries from an
+older metric schema (reference-hit Cov/AllEv) or generation-eval schema (heuristic v1 generation
+metrics) are refused unless explicitly allowed, and their cells are then marked."""
 
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from finder_lab.evaluation.metrics import (
     is_coverage_metric,
     metric_schema_version,
 )
+from finder_lab.generation.judge import GENERATION_EVAL_SCHEMA_VERSION
 from finder_lab.utils.io import read_json
 
 METRIC_COLS = [
@@ -34,7 +36,7 @@ TABLES: dict[str, dict[str, Any]] = {
     "embeddings": {"title": "Table 3: Stage 4 Embedding Model Comparison",
                    "first": "Embedding Model / Mode", "extra": ["Truncation %", "p95 ms"]},
 }
-TABLE_CHOICES = (*TABLES, "chunking")
+TABLE_CHOICES = (*TABLES, "chunking", "generation")
 STAGE1_KS = (5, 10, 20, 50)
 STAGE1A_COLS = [
     (f"{label}@{k}", f"{key}@{k}")
@@ -49,10 +51,18 @@ LEGACY_NOTE = (f"{LEGACY_MARK} Metric schema v1: Cov/AllEv used reference-hit se
                f"comparable with v{METRIC_SCHEMA_VERSION} span-based coverage.")
 
 
+def generation_schema_version(summary: dict[str, Any]) -> int | None:
+    """Generation-eval schema of a Phase 2 summary (1 = heuristic metrics); None for Phase 1."""
+    if summary.get("phase") != 2:
+        return None
+    return int((summary.get("generation_eval_schema") or {}).get("version", 1))
+
+
 def check_metric_schemas(
     summaries: Sequence[dict[str, Any]], allow_mismatch: bool = False
 ) -> list[str]:
-    """Run IDs whose metric schema differs from the current one; raises unless allowed."""
+    """Run IDs whose metric schema (or, for Phase 2, generation-eval schema) differs from the
+    current one; raises unless allowed."""
     legacy = {s.get("run_id", "?"): metric_schema_version(s) for s in summaries
               if metric_schema_version(s) != METRIC_SCHEMA_VERSION}
     if legacy and not allow_mismatch:
@@ -61,7 +71,18 @@ def check_metric_schemas(
             f"metric schema mismatch: {found}; current is v{METRIC_SCHEMA_VERSION} and Cov/AllEv "
             "changed meaning. Re-evaluate these runs or pass --allow-metric-schema-mismatch"
         )
-    return list(legacy)
+    gen_legacy = {s.get("run_id", "?"): v for s in summaries
+                  if (v := generation_schema_version(s))
+                  not in (None, GENERATION_EVAL_SCHEMA_VERSION)}
+    if gen_legacy and not allow_mismatch:
+        found = ", ".join(f"{rid} (v{v})" for rid, v in gen_legacy.items())
+        raise MetricSchemaError(
+            f"generation eval schema mismatch: {found}; current is "
+            f"v{GENERATION_EVAL_SCHEMA_VERSION} (LLM-judged Answer Correctness/Faithfulness). "
+            "Heuristic v1 generation scores are not comparable; re-run Phase 2 evaluation or "
+            "pass --allow-metric-schema-mismatch"
+        )
+    return list(dict.fromkeys([*legacy, *gen_legacy]))
 
 
 def load_summaries(run_dirs: Sequence[str | Path]) -> list[dict[str, Any]]:
@@ -115,6 +136,8 @@ def _row(cells: Sequence[str]) -> str:
 def render_table(table: str, summaries: Sequence[dict[str, Any]], slice_name: str = "all") -> str:
     if table == "chunking":
         return render_chunking(summaries, slice_name)
+    if table == "generation":
+        return render_generation(summaries, slice_name)
     spec = TABLES[table]
     header = [spec["first"]] + [c for c, _ in METRIC_COLS] + spec["extra"]
     lines = [f"## {spec['title']} — slice: {slice_name}", "",
@@ -173,4 +196,79 @@ def render_chunking(summaries: Sequence[dict[str, Any]], slice_name: str = "all"
                  for _, k in STAGE1A_COLS]
         part_a.append(_row([f"Δ {names[1]} − {names[0]}", *delta, DASH, DASH]))
     lines = part_a + [""] + part_b + _footnotes(flagged, any_legacy)
+    return "\n".join(lines) + "\n"
+
+
+GENERATION_ROWS = [
+    ("Answer Correctness", "answer_correctness", "f4"),
+    ("Faithfulness", "faithfulness", "f4"),
+    ("Citation Alignment", "citation_alignment", "f4"),
+    ("Abstention Rate", "abstention_rate", "f4"),
+    ("Context AllEv", "ctx_allev", "f4"),
+    ("p95 Latency (ms)", "p95_latency_ms", "f1"),
+    ("Cost / Query", "cost_per_query", "cost"),
+    ("Error Rate", "error_rate", "f4"),
+]
+
+
+def _gen_cell(value: Any, fmt: str, currency: str) -> str:
+    if value is None:
+        return DASH
+    if fmt == "cost":
+        return f"{value:.5f} {currency}".strip()
+    return f"{value:.1f}" if fmt == "f1" else f"{value:.4f}"
+
+
+def judge_rubric(summary: dict[str, Any]) -> str | None:
+    """Judge prompt version that scored a Phase 2 run; None when the judge was disabled."""
+    judge = (summary.get("models") or {}).get("judge") or {}
+    return judge.get("prompt_version") if judge.get("enabled") else None
+
+
+def render_generation(summaries: Sequence[dict[str, Any]], slice_name: str = "all") -> str:
+    """Stage 6: one column per Phase 2 run (headed by its split), one row per primary metric.
+    Unknown values (no judge, unpriced models, ...) stay as an em dash, never zero."""
+    if any(s.get("phase") != 2 for s in summaries):
+        raise ValueError("--table generation needs Phase 2 run summaries")
+    heads: list[str] = []
+    cols: list[list[str]] = []
+    notes: list[str] = []
+    legacy = False
+    rubrics = {r for s in summaries if (r := judge_rubric(s))}
+    for summary in summaries:
+        label, unreportable = _label(summary)
+        old = generation_schema_version(summary) != GENERATION_EVAL_SCHEMA_VERSION
+        legacy |= old
+        heads.append(f"{summary.get('split', '?')}: {label}" + (f" {LEGACY_MARK}" if old else ""))
+        block = summary.get("slices", {}).get(slice_name) or {}
+        metrics = block.get("metrics") or {}
+        currency = (summary.get("usage") or {}).get("currency", "")
+        cells = [DASH if old else _gen_cell(metrics.get(k), fmt, currency)
+                 for _, k, fmt in GENERATION_ROWS]
+        sample = summary.get("sample") or {}
+        n = block.get("n_queries")
+        evaluated = DASH if n is None else str(n)
+        if sample.get("sampled"):
+            evaluated += f" (sample of {sample['population']}, seed {sample['seed']})"
+        cells += [evaluated, judge_rubric(summary) or DASH, summary["run_id"],
+                  str(bool(summary.get("reportable"))).lower()]
+        cols.append(cells)
+        if unreportable:
+            notes.append(f"† {summary['run_id']}: "
+                         + "; ".join(summary.get("non_reportable_reasons") or ["not reportable"]))
+    if len(rubrics) > 1:
+        notes.append(f"Judge rubric versions differ ({', '.join(sorted(rubrics))}): Answer "
+                     "Correctness and Faithfulness are not comparable across these columns; "
+                     "rescore the older runs with `evaluate --rescore`.")
+    names = [n for n, _, _ in GENERATION_ROWS] + ["Queries evaluated", "Judge rubric", "run_id",
+                                                  "reportable"]
+    lines = [f"## Stage 6 — Grounded Generation — slice: {slice_name}", "",
+             _row(["Metric", *heads]), _row([":----"] * (len(heads) + 1))]
+    lines += [_row([name, *(c[i] for c in cols)]) for i, name in enumerate(names)]
+    if notes or legacy:
+        lines.append("")
+    lines += notes
+    if legacy:
+        lines.append(f"{LEGACY_MARK} Generation eval schema v1 (heuristic metrics): not comparable "
+                     f"with v{GENERATION_EVAL_SCHEMA_VERSION} LLM-judged metrics; cells omitted.")
     return "\n".join(lines) + "\n"

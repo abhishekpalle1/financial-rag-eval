@@ -1,4 +1,4 @@
-"""Citations, numeric checks and the grounded generator's answer/abstention paths."""
+"""Citations, runtime numeric grounding and the grounded generator's answer/abstention paths."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ import pytest
 
 from finder_lab.cli import index_root
 from finder_lab.config import GenerationConfig, LLMConfig
-from finder_lab.generation.citations import citation_metrics, cited_sentence_ratio, parse_citations
+from finder_lab.generation.citations import citation_alignment, cited_sentence_ratio, parse_citations
 from finder_lab.generation.generator import DEGRADED_TEXT, GroundedGenerator
-from finder_lab.generation.numeric import extract_numbers, numeric_check, unsupported_numbers
+from finder_lab.generation.numeric import extract_numbers, unsupported_numbers
 from finder_lab.generation.prompts import SYSTEM_PROMPT, ContextItem
 from finder_lab.indexing.store import IndexBundle
 from finder_lab.llm import REFUSAL_TEXT, LLMRateLimitError, ScriptedLLMClient
@@ -23,18 +23,28 @@ def test_parse_citations():
     assert cited_sentence_ratio("A is true [Ref 1]. B is also true.") == 0.5
 
 
-def item(ref_id, chunk_ids):
-    return ContextItem(ref_id, chunk_ids[0], chunk_ids, "F", "T", 2023, None, "x", 1.0, 0, 1)
+def item(ref_id, chunk_ids, supplied=None):
+    return ContextItem(ref_id, chunk_ids[0], chunk_ids, "F", "T", 2023, None, "x", 1.0, 0, 1,
+                       supplied_chunk_ids=supplied)
 
 
-def test_citation_metrics():
+def test_citation_alignment():
     ctx = [item(1, ["a", "b"]), item(2, ["c"]), item(3, ["d"])]
-    m = citation_metrics([1, 3, 9], ctx, [["b"], ["z"]])
-    assert m["invalid_refs"] == [9]
-    assert m["citation_precision"] == pytest.approx(1 / 3)
-    assert m["citation_recall"] == pytest.approx(0.5)
-    assert m["miscitation_rate"] == pytest.approx(2 / 3)
-    assert citation_metrics([], ctx, [])["citation_recall"] is None
+    m = citation_alignment([1, 3, 9, 1], ctx, {"b", "z"})
+    assert m["cited_refs"] == [1, 3, 9]  # deduplicated
+    assert m["invalid_refs"] == [9] and m["aligned_refs"] == [1]
+    assert m["n_cited"] == 3 and m["n_valid"] == 2
+    assert m["citation_alignment"] == pytest.approx(1 / 3)  # invalid ID stays in the denominator
+    assert citation_alignment([2], ctx, {"b"})["citation_alignment"] == 0.0  # no gold span
+    none = citation_alignment([], ctx, {"b"})
+    assert none["citation_alignment"] is None and none["n_cited"] == 0
+
+
+def test_citation_alignment_ignores_trimmed_neighbour():
+    # Gold chunk "b" was hydrated under Ref 1 but trimmed away before reaching the generator.
+    ctx = [item(1, ["a", "b"], supplied=["a"])]
+    assert citation_alignment([1], ctx, {"b"})["citation_alignment"] == 0.0
+    assert citation_alignment([1], ctx, {"a"})["citation_alignment"] == 1.0
 
 
 @pytest.mark.parametrize(
@@ -49,17 +59,6 @@ def test_citation_metrics():
 )
 def test_extract_numbers(text, values):
     assert [n.value for n in extract_numbers(text)] == pytest.approx(values)
-
-
-def test_numeric_check_tolerance_and_scale():
-    assert numeric_check("It was $4.21 billion [Ref 1].", "$4,210 million")["ok"]
-    assert numeric_check("about 18.8%", "an increase of 18.9%")["ok"]  # within 1%
-    assert not numeric_check("about 17%", "an increase of 18.9%")["ok"]
-    assert numeric_check("no number here", "$5 million")["ok"] is False
-    assert numeric_check("anything", "no numbers") is None
-    assert numeric_check("190 then 214", "214", match="last")["ok"]
-    assert not numeric_check("214 then 190", "214", match="last")["ok"]
-    assert numeric_check("214 then 190", "214", match="any")["ok"]
 
 
 def test_unsupported_numbers():

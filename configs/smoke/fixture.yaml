@@ -12,6 +12,7 @@ paths:
   index_dir: artifacts/smoke/indexes
   runs_dir: artifacts/smoke/runs
   results_dir: artifacts/smoke/results
+  cache_dir: artifacts/smoke/cache
 mapping:
   min_anchor_chars: 20
 chunking:
@@ -35,3 +36,5 @@ evaluation:
   n_permutations: 500
 generation:
   llm: {provider: offline_extractive, model: offline-extractive, timeout_s: 5}
+  # Lexical stand-in for the shared judge: exercises the pipeline, never a reportable score.
+  judge: {enabled: true, provider: offline_mock, model: offline-mock-judge, timeout_s: 5}

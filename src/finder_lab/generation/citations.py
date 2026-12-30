@@ -1,9 +1,9 @@
-"""Inline citation parsing ([Ref 1], [Ref 2, 3]) and citation precision/recall vs mapped gold."""
+"""Inline citation parsing ([Ref 1], [Ref 2, 3]) and citation alignment with mapped gold evidence."""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Any
 
 from finder_lab.generation.prompts import ContextItem
@@ -35,33 +35,27 @@ def cited_sentence_ratio(text: str) -> float:
     return sum(bool(CITATION_RE.search(s)) for s in sents) / len(sents)
 
 
-def citation_metrics(
+def citation_alignment(
     cited_ref_ids: Sequence[int],
     context: Sequence[ContextItem],
-    gold_evidence_chunks: Sequence[Sequence[str]],
+    gold_chunk_ids: Collection[str],
 ) -> dict[str, Any]:
-    """precision = valid cited refs that contain a gold-relevant chunk / cited refs;
-    recall = gold evidence items supported by >= 1 cited ref / evidence items;
-    invalid refs (not in context) count as mis-citations."""
+    """Gold-evidence alignment of the references an answer cites (NOT claim-level support).
+
+    ``cited`` = distinct cited Ref IDs, valid or not. A valid ref is aligned when a chunk whose text
+    was actually supplied under it (``ContextItem.supplied``: trimmed-away neighbours excluded) is a
+    mapped gold-evidence chunk; invalid IDs count as non-aligned. ``citation_alignment`` =
+    aligned / cited, ``None`` when nothing is cited."""
     by_ref = {c.ref_id: c for c in context}
+    gold = frozenset(gold_chunk_ids)
     cited = list(dict.fromkeys(cited_ref_ids))
     invalid = [r for r in cited if r not in by_ref]
-    relevant_refs = []
-    covered = 0
-    for chunks in gold_evidence_chunks:
-        gold = frozenset(chunks)
-        if any(gold.intersection(by_ref[r].chunk_ids) for r in cited if r in by_ref):
-            covered += 1
-    for r in cited:
-        if r in by_ref and any(
-            frozenset(g).intersection(by_ref[r].chunk_ids) for g in gold_evidence_chunks
-        ):
-            relevant_refs.append(r)
-    n_ev = len(gold_evidence_chunks)
+    aligned = [r for r in cited if r in by_ref and gold.intersection(by_ref[r].supplied)]
     return {
-        "n_cited": len(cited),
+        "cited_refs": cited,
         "invalid_refs": invalid,
-        "citation_precision": len(relevant_refs) / len(cited) if cited else 0.0,
-        "citation_recall": covered / n_ev if n_ev else None,
-        "miscitation_rate": (len(cited) - len(relevant_refs)) / len(cited) if cited else 0.0,
+        "aligned_refs": aligned,
+        "n_cited": len(cited),
+        "n_valid": len(cited) - len(invalid),
+        "citation_alignment": len(aligned) / len(cited) if cited else None,
     }

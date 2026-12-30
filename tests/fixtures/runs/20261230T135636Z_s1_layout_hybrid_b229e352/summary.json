@@ -1,0 +1,255 @@
+{
+  "run_id": "20261230T135636Z_s1_layout_hybrid_b229e352",
+  "label": "s1_layout_hybrid",
+  "phase": 1,
+  "split": "dev",
+  "rung": "E3",
+  "retriever": "E3:hybrid_rrf(bm25+dense:hashing-512)",
+  "filter_mode": "deterministic",
+  "text_field": "enriched_text",
+  "chunking": "layout_hybrid",
+  "metric_schema": {
+    "version": 2,
+    "coverage": "span_union",
+    "description": "partialcov/cov/allev from the union of retrieved chunks' source spans over each reference's canonical span (alphanumeric characters); unmapped references count with zero coverage. Version 1 cov/allev counted a reference as covered when any relevant chunk was in the top k (reference-hit)."
+  },
+  "reportable": false,
+  "non_reportable_reasons": [
+    "dataset revision not pinned (corpus provenance unverified)",
+    "dense encoder is offline stand-in 'hashing'"
+  ],
+  "sample": {
+    "split": "dev",
+    "population": 12,
+    "n_selected": 12,
+    "sampled": false,
+    "max_queries": null,
+    "seed": null,
+    "stratify": false,
+    "strata_population": {
+      "qualitative": 9,
+      "quantitative": 3
+    },
+    "strata_selected": {
+      "qualitative": 9,
+      "quantitative": 3
+    },
+    "query_ids_hash": "76f1c83e911432e0"
+  },
+  "qrels": {
+    "n_queries": 12,
+    "n_evaluable_queries": 9,
+    "n_excluded_queries": 3,
+    "n_evidence_included": 10,
+    "n_evidence_excluded": 3,
+    "excluded_by_reason": {
+      "ambiguous": 1,
+      "fuzzy_unreviewed": 1,
+      "unmapped": 1
+    },
+    "references": {
+      "n_references": 13,
+      "n_mapped": 10,
+      "n_unmapped": 3,
+      "mapping_failure_rate": 0.23076923076923078,
+      "mapping_failures_by_reason": {
+        "ambiguous": 1,
+        "fuzzy_unreviewed": 1,
+        "unmapped": 1
+      },
+      "coverage_basis": {
+        "alnum": 10
+      },
+      "n_coverage_queries": 12,
+      "n_queries_without_references": 0,
+      "n_queries_all_unmapped": 3
+    }
+  },
+  "slices": {
+    "all": {
+      "n_queries": 12,
+      "n_chunk_metric_queries": 9,
+      "metrics": {
+        "recall@5": 1.0,
+        "precision@5": 0.2222222222222222,
+        "ndcg@5": 0.6052854200531589,
+        "hit@5": 1.0,
+        "map@5": 0.4722222222222222,
+        "partialcov@5": 0.75,
+        "cov@5": 0.75,
+        "allev@5": 0.75,
+        "recall@10": 1.0,
+        "precision@10": 0.1111111111111111,
+        "ndcg@10": 0.6052854200531589,
+        "hit@10": 1.0,
+        "map@10": 0.4722222222222222,
+        "partialcov@10": 0.75,
+        "cov@10": 0.75,
+        "allev@10": 0.75,
+        "recall@20": 1.0,
+        "precision@20": 0.05555555555555555,
+        "hit@20": 1.0,
+        "map@20": 0.4722222222222222,
+        "partialcov@20": 0.75,
+        "cov@20": 0.75,
+        "allev@20": 0.75,
+        "recall@50": 1.0,
+        "hit@50": 1.0,
+        "map@50": 0.4722222222222222,
+        "partialcov@50": 0.75,
+        "cov@50": 0.75,
+        "allev@50": 0.75,
+        "mrr@10": 0.462962962962963
+      },
+      "fallback_rate": 0.0,
+      "filter_applied_rate": 0.8333333333333334,
+      "recall_cliff_rate": 0.0,
+      "latency_ms": {
+        "total": {
+          "p50": 0.249,
+          "p95": 1.113749999999999
+        },
+        "filter": {
+          "p50": 0.07200000000000001,
+          "p95": 0.685599999999999
+        },
+        "retrieve": {
+          "p50": 0.1725,
+          "p95": 0.43154999999999977
+        },
+        "rerank": {
+          "p50": 0.001,
+          "p95": 0.002
+        }
+      },
+      "failure_tags": {
+        "MAPPING_ERROR": 3
+      }
+    },
+    "qualitative": {
+      "n_queries": 9,
+      "n_chunk_metric_queries": 6,
+      "metrics": {
+        "recall@5": 1.0,
+        "precision@5": 0.23333333333333336,
+        "ndcg@5": 0.6258387858770202,
+        "hit@5": 1.0,
+        "map@5": 0.5,
+        "partialcov@5": 0.6666666666666666,
+        "cov@5": 0.6666666666666666,
+        "allev@5": 0.6666666666666666,
+        "recall@10": 1.0,
+        "precision@10": 0.11666666666666668,
+        "ndcg@10": 0.6258387858770202,
+        "hit@10": 1.0,
+        "map@10": 0.5,
+        "partialcov@10": 0.6666666666666666,
+        "cov@10": 0.6666666666666666,
+        "allev@10": 0.6666666666666666,
+        "recall@20": 1.0,
+        "precision@20": 0.05833333333333334,
+        "hit@20": 1.0,
+        "map@20": 0.5,
+        "partialcov@20": 0.6666666666666666,
+        "cov@20": 0.6666666666666666,
+        "allev@20": 0.6666666666666666,
+        "recall@50": 1.0,
+        "hit@50": 1.0,
+        "map@50": 0.5,
+        "partialcov@50": 0.6666666666666666,
+        "cov@50": 0.6666666666666666,
+        "allev@50": 0.6666666666666666,
+        "mrr@10": 0.4861111111111111
+      },
+      "fallback_rate": 0.0,
+      "filter_applied_rate": 0.7777777777777778,
+      "recall_cliff_rate": 0.0,
+      "latency_ms": {
+        "total": {
+          "p50": 0.209,
+          "p95": 0.3508
+        },
+        "filter": {
+          "p50": 0.068,
+          "p95": 0.08499999999999999
+        },
+        "retrieve": {
+          "p50": 0.167,
+          "p95": 0.267
+        },
+        "rerank": {
+          "p50": 0.001,
+          "p95": 0.002
+        }
+      },
+      "failure_tags": {
+        "MAPPING_ERROR": 3
+      }
+    },
+    "quantitative": {
+      "n_queries": 3,
+      "n_chunk_metric_queries": 3,
+      "metrics": {
+        "recall@5": 1.0,
+        "precision@5": 0.20000000000000004,
+        "ndcg@5": 0.5641786884054361,
+        "hit@5": 1.0,
+        "map@5": 0.4166666666666667,
+        "partialcov@5": 1.0,
+        "cov@5": 1.0,
+        "allev@5": 1.0,
+        "recall@10": 1.0,
+        "precision@10": 0.10000000000000002,
+        "ndcg@10": 0.5641786884054361,
+        "hit@10": 1.0,
+        "map@10": 0.4166666666666667,
+        "partialcov@10": 1.0,
+        "cov@10": 1.0,
+        "allev@10": 1.0,
+        "recall@20": 1.0,
+        "precision@20": 0.05000000000000001,
+        "hit@20": 1.0,
+        "map@20": 0.4166666666666667,
+        "partialcov@20": 1.0,
+        "cov@20": 1.0,
+        "allev@20": 1.0,
+        "recall@50": 1.0,
+        "hit@50": 1.0,
+        "map@50": 0.4166666666666667,
+        "partialcov@50": 1.0,
+        "cov@50": 1.0,
+        "allev@50": 1.0,
+        "mrr@10": 0.4166666666666667
+      },
+      "fallback_rate": 0.0,
+      "filter_applied_rate": 1.0,
+      "recall_cliff_rate": 0.0,
+      "latency_ms": {
+        "total": {
+          "p50": 0.33,
+          "p95": 1.8645
+        },
+        "filter": {
+          "p50": 0.088,
+          "p95": 1.2832
+        },
+        "retrieve": {
+          "p50": 0.241,
+          "p95": 0.5802999999999999
+        },
+        "rerank": {
+          "p50": 0.001,
+          "p95": 0.0019
+        }
+      },
+      "failure_tags": {}
+    }
+  },
+  "index": {
+    "name": "layout_hybrid__enriched_text",
+    "n_chunks": 29,
+    "disk_bytes": 75504,
+    "dense_model": "hashing-512",
+    "truncation_rate": 0.0
+  }
+}

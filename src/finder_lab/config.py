@@ -33,6 +33,7 @@ class PathsConfig(_Cfg):
     index_dir: str = "artifacts/indexes"
     runs_dir: str = "artifacts/runs"
     results_dir: str = "results"
+    cache_dir: str = "artifacts/cache"
 
     def resolve(self, name: str) -> Path | None:
         value = getattr(self, name)
@@ -191,6 +192,8 @@ class EvaluationConfig(_Cfg):
     k_values: list[int] = Field(default_factory=lambda: [5, 10, 20, 50])
     max_queries: int | None = None
     subset_seed: int = 42
+    # Proportional sampling within dataset.slice_field strata (only used with max_queries).
+    stratify: bool = False
     qrels: QrelsConfig = Field(default_factory=QrelsConfig)
     significance_anchor: str | None = None
     n_permutations: int = 10000
@@ -205,9 +208,48 @@ class LLMConfig(_Cfg):
 
 
 class NumericCheckConfig(_Cfg):
+    # Runtime grounding check behind the API confidence score (not an evaluation metric).
     rel_tol: float = 0.01
-    abs_tol: float = 0.0
-    match: Literal["last", "any"] = "last"
+
+
+class JudgeConfig(_Cfg):
+    """One shared LLM-judge call per generated answer -> Answer Correctness + Faithfulness."""
+
+    enabled: bool = False
+    provider: Literal["gemini", "offline_mock"] = "gemini"
+    model: str | None = None  # must be set explicitly when enabled; no library default
+    temperature: float = 0.0
+    timeout_s: float = 60.0
+    max_output_tokens: int = 2048
+    # judge-v2: reference-unverifiable claims no longer fail correctness (see judge.py).
+    prompt_version: Literal["judge-v2"] = "judge-v2"
+    cache: bool = True
+
+    @model_validator(mode="after")
+    def _explicit_model(self) -> JudgeConfig:
+        if self.enabled and not self.model:
+            raise ValueError(
+                "generation.judge.model must be set explicitly when the judge is enabled")
+        return self
+
+
+class ModelPrice(_Cfg):
+    input_per_1m_tokens: float
+    output_per_1m_tokens: float
+    # Billed thinking tokens (Gemini thoughts_token_count, reported apart from output tokens);
+    # required if any occur, otherwise cost is unknown.
+    thinking_per_1m_tokens: float | None = None
+    # Any other reported billable tokens (e.g. tool-use prompt tokens); required if any occur.
+    other_per_1m_tokens: float | None = None
+
+
+class PricingConfig(_Cfg):
+    """Per-model token prices. Empty by default: cost is reported as unknown, never as zero."""
+
+    currency: str = "USD"
+    basis: Literal["per_1m_tokens"] = "per_1m_tokens"
+    source: str | None = None  # where/when the rates were taken from
+    models: dict[str, ModelPrice] = Field(default_factory=dict)
 
 
 class GenerationConfig(_Cfg):
@@ -222,7 +264,10 @@ class GenerationConfig(_Cfg):
     workflow: Literal["single_pass", "bounded"] = "single_pass"
     llm: LLMConfig = Field(default_factory=LLMConfig)
     numeric: NumericCheckConfig = Field(default_factory=NumericCheckConfig)
-    ragas_enabled: bool = False
+    # Phase 2 evaluation only (the API never caches): reuse generations keyed by exact prompt.
+    cache: bool = True
+    judge: JudgeConfig = Field(default_factory=JudgeConfig)
+    pricing: PricingConfig = Field(default_factory=PricingConfig)
 
 
 class ExperimentConfig(_Cfg):

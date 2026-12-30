@@ -33,6 +33,12 @@ class ContextItem:
     start: int
     end: int
     meta: dict[str, object] = field(default_factory=dict)
+    # Chunks whose text is fully present in ``text`` after budget trimming (None = not tracked).
+    supplied_chunk_ids: list[str] | None = None
+
+    @property
+    def supplied(self) -> list[str]:
+        return self.chunk_ids if self.supplied_chunk_ids is None else self.supplied_chunk_ids
 
     def header(self) -> str:
         return (
@@ -49,7 +55,10 @@ def build_context(
     max_context_tokens: int,
     tok: Tokenizer,
 ) -> tuple[list[ContextItem], bool]:
-    """Returns (items, truncated). Neighbours already shown are not repeated."""
+    """Returns (items, truncated). Neighbours already shown are not repeated.
+
+    ``supplied_chunk_ids`` lists the chunks whose text survives trimming in full (``merged_text``
+    is append-only, so chunk m is complete iff the merge of the first m+1 chunks fits)."""
     items: list[ContextItem] = []
     used: dict[int, None] = {}
     budget = max_context_tokens
@@ -60,11 +69,15 @@ def build_context(
             continue
         idxs = [j for j in store.neighbors(i, hydrate_neighbors) if j not in used]
         text = store.merged_text(idxs)
+        supplied = [store.ids[j] for j in idxs]
         n = tok.count(text)
         if n > budget:
             if not items:  # always keep the top hit, trimmed to the budget
                 spans = tok.offsets(text)
-                text = text[: spans[budget - 1][1]] if budget > 0 and len(spans) >= budget else text
+                if budget > 0 and len(spans) >= budget:
+                    text = text[: spans[budget - 1][1]]
+                    supplied = [store.ids[j] for m, j in enumerate(idxs)
+                                if len(store.merged_text(idxs[: m + 1])) <= len(text)]
             truncated = True
             if items:
                 break
@@ -85,6 +98,7 @@ def build_context(
                 start=min(store.chunks[j].start for j in idxs),
                 end=max(store.chunks[j].end for j in idxs),
                 meta={"company": c.metadata.get("company"), "element_type": c.element_type.value},
+                supplied_chunk_ids=supplied,
             )
         )
     return items, truncated

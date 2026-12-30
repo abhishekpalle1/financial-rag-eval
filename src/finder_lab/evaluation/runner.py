@@ -1,12 +1,14 @@
 """Phase 1 retrieval evaluation: runs a pipeline over a split and writes run artifacts.
 
 ``artifacts/runs/<run_id>/``: ``per_query.jsonl``, ``failures.jsonl``, ``failure_audit_sample.jsonl``,
-``summary.json``, ``run.json``, ``config.json``. A compact Markdown summary goes to ``results/``.
+``summary.json``, ``run.json``, ``config.json``. ``results/<run_id>.json`` (the printed result) and
+``results/<run_id>.md`` (multi-k summary) are derived from ``summary.json`` by ``run_results``.
 """
 
 from __future__ import annotations
 
 import random
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -21,15 +23,16 @@ from finder_lab.evaluation.metrics import (
     query_metrics,
 )
 from finder_lab.evaluation.qrels import QueryQrels, qrels_report
+from finder_lab.evaluation.run_results import write_run_results
 from finder_lab.evaluation.splits import guard_split
 from finder_lab.indexing.store import IndexBundle, slug
 from finder_lab.retrieval.pipeline import RetrievalPipeline, RetrievalResult
 from finder_lab.schemas import Query, Run
+from finder_lab.utils.hashing import hash_obj
 from finder_lab.utils.io import ensure_dir, read_json, write_json, write_jsonl
 from finder_lab.utils.timing import hardware_info, percentiles
 
 REPORT_K = 10
-SLICES = ("all", "qualitative", "quantitative")
 STAND_IN_KINDS = {
     "dense": {"hashing"},
     "sparse": {"lexical_tf"},
@@ -74,18 +77,64 @@ def non_reportable_reasons(cfg: ExperimentConfig, manifest: dict[str, Any] | Non
     return reasons
 
 
+class QuerySelection(list):
+    """The selected queries plus ``meta``: sampling parameters, strata sizes and the ID hash."""
+
+    meta: dict[str, Any]
+
+
+def _sample(selected: list[Query], n: int, seed: int, strata_of) -> list[Query]:
+    """Proportional allocation per stratum (largest remainder), seeded sampling inside each."""
+    groups: dict[str, list[Query]] = {}
+    for q in selected:
+        groups.setdefault(strata_of(q), []).append(q)
+    total = len(selected)
+    quotas = {s: n * len(g) / total for s, g in groups.items()}
+    alloc = {s: int(v) for s, v in quotas.items()}
+    for s in sorted(groups, key=lambda s: (alloc[s] - quotas[s], s))[: n - sum(alloc.values())]:
+        alloc[s] += 1
+    rng = random.Random(seed)
+    out: list[Query] = []
+    for s in sorted(groups):
+        out += rng.sample(groups[s], alloc[s])
+    return out
+
+
 def select_queries(
     cfg: ExperimentConfig, queries: list[Query], splits: dict[str, Any], split: str, purpose: str = "evaluation"
-) -> list[Query]:
+) -> QuerySelection:
     guard_split(split, frozen=cfg.frozen, purpose=purpose)
     wanted = frozenset(splits[split])
     selected = sorted((q for q in queries if q.query_id in wanted), key=lambda q: q.query_id)
-    n = cfg.evaluation.max_queries
-    if n is not None and n < len(selected):
-        selected = sorted(
-            random.Random(cfg.evaluation.subset_seed).sample(selected, n), key=lambda q: q.query_id
-        )
-    return selected
+    ev = cfg.evaluation
+    n = ev.max_queries
+    population = len(selected)
+
+    def stratum(q: Query) -> str:
+        return "quantitative" if is_quantitative(q, cfg.dataset.slice_field) else "qualitative"
+
+    pop_strata = Counter(stratum(q) for q in selected)
+    sampled = n is not None and n < len(selected)
+    if sampled:
+        assert n is not None
+        picked = (_sample(selected, n, ev.subset_seed, stratum) if ev.stratify
+                  else random.Random(ev.subset_seed).sample(selected, n))
+        selected = sorted(picked, key=lambda q: q.query_id)
+    out = QuerySelection(selected)
+    ids = [q.query_id for q in selected]
+    out.meta = {
+        "split": split,
+        "population": population,
+        "n_selected": len(ids),
+        "sampled": sampled,
+        "max_queries": n,
+        "seed": ev.subset_seed if sampled else None,
+        "stratify": bool(ev.stratify and sampled),
+        "strata_population": dict(sorted(pop_strata.items())),
+        "strata_selected": dict(sorted(Counter(stratum(q) for q in selected).items())),
+        "query_ids_hash": hash_obj(ids),
+    }
+    return out
 
 
 def is_quantitative(q: Query, slice_field: str) -> bool:
@@ -204,43 +253,6 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def compact_markdown(summary: dict[str, Any]) -> str:
-    keys = ["recall@10", "precision@10", "ndcg@10", "mrr@10", "hit@10", "partialcov@10", "cov@10",
-            "allev@10"]
-    refs = summary["qrels"]["references"]
-    lines = [
-        f"# Run {summary['run_id']}",
-        "",
-        f"- label: `{summary['label']}`  split: `{summary['split']}`  rung: `{summary['rung']}`",
-        f"- filter_mode: `{summary['filter_mode']}`  text_field: `{summary['text_field']}`",
-        f"- reportable: **{summary['reportable']}**"
-        + ("" if summary["reportable"] else f" ({'; '.join(summary['non_reportable_reasons'])})"),
-        f"- metric schema: v{summary['metric_schema']['version']} "
-        f"({summary['metric_schema']['coverage']})",
-        f"- qrels: {refs['n_coverage_queries']} queries with references "
-        f"({summary['qrels']['n_evaluable_queries']} with chunk relevance labels); "
-        f"{refs['n_unmapped']}/{refs['n_references']} references failed mapping "
-        "(zero coverage)",
-        "",
-        "| slice | n | " + " | ".join(keys) + " | fallback % | cliff % | p95 ms |",
-        "|---" * (len(keys) + 5) + "|",
-    ]
-    for name in SLICES:
-        s = summary["slices"][name]
-        if not s["n_queries"]:
-            continue
-        vals = " | ".join(f"{s['metrics'].get(k, 0.0):.4f}" for k in keys)
-        p95 = s["latency_ms"]["total"]["p95"]
-        lines.append(
-            f"| {name} | {s['n_queries']} | {vals} | {100 * s['fallback_rate']:.1f} | "
-            f"{100 * s['recall_cliff_rate']:.1f} | {p95:.1f} |"
-        )
-    tags = summary["slices"]["all"]["failure_tags"]
-    if tags:
-        lines += ["", "Failure tags: " + ", ".join(f"{k}={v}" for k, v in tags.items())]
-    return "\n".join(lines) + "\n"
-
-
 def evaluate_retrieval(
     cfg: ExperimentConfig,
     pipeline: RetrievalPipeline,
@@ -285,6 +297,7 @@ def evaluate_retrieval(
         "metric_schema": METRIC_SCHEMA,
         "reportable": not reasons,
         "non_reportable_reasons": reasons,
+        "sample": getattr(queries, "meta", None),
         "qrels": qrels_report({q.query_id: qrels[q.query_id] for q in queries if q.query_id in qrels}),
         "slices": summarize(rows),
         "index": {
@@ -324,7 +337,6 @@ def evaluate_retrieval(
     write_json(run_dir / "summary.json", summary)
     write_json(run_dir / "run.json", run.model_dump(mode="json"))
     write_json(run_dir / "config.json", cfg.model_dump(mode="json"))
-    ensure_dir(results_dir)
-    (results_dir / f"{run_id}.md").write_text(compact_markdown(summary), encoding="utf-8")
+    write_run_results(run_dir, results_dir)
     summary["run_dir"] = str(run_dir)
     return summary

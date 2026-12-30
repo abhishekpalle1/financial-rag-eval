@@ -1,4 +1,7 @@
-"""Deterministic numeric extraction and tolerance checks (e.g. +/-1% or exact dollar match)."""
+"""Deterministic number extraction for the runtime grounding check behind the API confidence score.
+
+Not an evaluation metric: numeric correctness is judged as part of Answer Correctness
+(``generation.judge``)."""
 
 from __future__ import annotations
 
@@ -65,39 +68,6 @@ def _candidates(m: NumberMention) -> list[float]:
             if abs(v * 10 - round(v * 10)) < 1e-6:
                 vals.append(v)
     return vals
-
-
-def numeric_check(
-    answer: str, gold_answer: str, rel_tol: float = 0.01, abs_tol: float = 0.0, match: str = "last"
-) -> dict[str, object] | None:
-    """Compare the gold target number (last number in the gold answer) to the answer's numbers.
-    Returns None when the gold answer has no number (not a numeric item)."""
-    gold_nums = extract_numbers(gold_answer)
-    if not gold_nums:
-        return None
-    target = gold_nums[-1]
-    ans = extract_numbers(answer)
-    pool = ans if match == "any" else ans[-1:]
-    best: tuple[float, NumberMention] | None = None
-    for a in pool:
-        for va in _candidates(a):
-            for vg in _candidates(target):
-                if vg == 0 and va == 0:
-                    err = 0.0
-                elif vg == 0:
-                    continue
-                else:
-                    err = abs(va - vg) / abs(vg)
-                if best is None or err < best[0]:
-                    best = (err, a)
-    ok = best is not None and (best[0] <= rel_tol or (abs_tol > 0 and abs(best[1].value - target.value) <= abs_tol))
-    return {
-        "gold_value": target.value,
-        "gold_raw": target.raw,
-        "answer_raw": best[1].raw if best else None,
-        "rel_error": best[0] if best else None,
-        "ok": bool(ok),
-    }
 
 
 def unsupported_numbers(answer: str, context_text: str, rel_tol: float = 0.01) -> list[str]:

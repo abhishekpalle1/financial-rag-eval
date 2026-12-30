@@ -194,11 +194,13 @@ def cmd_tune(cfg: ExperimentConfig, args: argparse.Namespace) -> Any:
     return {"output": str(out), "best": result["best"], "overrides": result["overrides"]}
 
 
-def build_service(cfg: ExperimentConfig, bundle=None):
+def build_service(cfg: ExperimentConfig, bundle=None, cache_dir: str | Path | None = None):
+    """``cache_dir`` (evaluation only, with ``generation.cache``) caches generation calls; the API
+    serves uncached."""
     from finder_lab.generation.generator import GroundedGenerator
     from finder_lab.generation.service import QueryService
     from finder_lab.indexing.store import IndexBundle
-    from finder_lab.llm import build_llm_client
+    from finder_lab.llm import CachedLLMClient, build_llm_client
     from finder_lab.pipelines.workflow import BoundedWorkflow
     from finder_lab.retrieval.factory import build_pipeline
     from finder_lab.utils.tokenization import get_tokenizer
@@ -207,6 +209,11 @@ def build_service(cfg: ExperimentConfig, bundle=None):
     pipeline = build_pipeline(cfg, bundle)
     g = cfg.generation
     llm = build_llm_client(g.llm.provider, g.llm.model, g.llm.temperature, g.llm.max_output_tokens)
+    if cache_dir is not None and g.cache:
+        llm = CachedLLMClient(llm, cache_dir, "generation", {
+            "provider": g.llm.provider, "model": g.llm.model, "temperature": g.llm.temperature,
+            "max_output_tokens": g.llm.max_output_tokens,
+            "corpus_hash": bundle.manifest.get("corpus_hash")})
     generator = GroundedGenerator(llm, g, bundle.store, get_tokenizer(cfg.chunking.tokenizer))
     workflow = None
     if g.workflow == "bounded":
@@ -216,16 +223,49 @@ def build_service(cfg: ExperimentConfig, bundle=None):
     return QueryService(pipeline, generator, workflow)
 
 
+def llm_call_budget(cfg: ExperimentConfig, phase: int) -> dict[str, Any]:
+    """Maximum LLM requests per evaluated query (before cache hits)."""
+    filt = 0
+    if cfg.filter.mode.value == "llm_primary":
+        filt = 1 + (1 if cfg.filter.llm.step_up_model else 0)
+    if phase == 1:
+        return {"filter": filt, "generation": 0, "judge": 0}
+    g = cfg.generation
+    reform = g.max_reformulations if g.workflow == "bounded" and g.llm.provider == "gemini" else 0
+    return {"filter": filt, "generation": 1 + min(reform, 2),
+            "judge": 1 if g.judge.enabled else 0, "supporting_metrics": 0}
+
+
 def cmd_evaluate(cfg: ExperimentConfig, args: argparse.Namespace) -> Any:
     phase = args.phase or cfg.phase
+    rescore = getattr(args, "rescore", None)
+    if rescore:
+        phase = 2
     split = args.split or cfg.evaluation.split
     if args.dry_run:
         from finder_lab.evaluation.splits import guard_split
 
         guard_split(split, frozen=cfg.frozen, purpose="evaluation")
-        return {"plan": f"evaluate phase {phase}", "split": split, "index": str(index_root(cfg)),
+        plan = {"plan": f"evaluate phase {phase}", "split": split, "index": str(index_root(cfg)),
                 "rung": cfg.retrieval.rung, "filter_mode": cfg.filter.mode.value,
-                "config_hash": cfg.config_hash()}
+                "config_hash": cfg.config_hash(),
+                "max_queries": cfg.evaluation.max_queries,
+                "llm_calls_per_query_max": llm_call_budget(cfg, phase)}
+        if phase == 2:
+            plan.update({"generation_model": cfg.generation.llm.model,
+                         "workflow": cfg.generation.workflow,
+                         "judge": cfg.generation.judge.model_dump(mode="json"),
+                         "rescore": rescore})
+        return plan
+    if rescore:
+        from finder_lab.evaluation.run_results import run_result
+        from finder_lab.generation.answer_eval import rescore_run
+        from finder_lab.generation.judge import build_judge
+
+        judge = build_judge(cfg.generation.judge, cfg.paths.resolve("cache_dir"))
+        return run_result(rescore_run(cfg, rescore, judge))
+    from finder_lab.evaluation.run_results import run_result
+
     bundle, queries, qrels, split_hash = _eval_inputs(cfg, split)
     if phase == 1:
         from finder_lab.evaluation.runner import evaluate_retrieval
@@ -233,14 +273,16 @@ def cmd_evaluate(cfg: ExperimentConfig, args: argparse.Namespace) -> Any:
 
         summary = evaluate_retrieval(cfg, build_pipeline(cfg, bundle), bundle, queries, qrels,
                                      split, split_hash)
-        return {"run_dir": summary["run_dir"], "reportable": summary["reportable"],
-                "all": summary["slices"]["all"]["metrics"]}
+        return run_result(summary)
     from finder_lab.generation.answer_eval import evaluate_generation
+    from finder_lab.generation.judge import build_judge
     from finder_lab.ingestion.prepare import load_answers
 
-    summary = evaluate_generation(cfg, build_service(cfg, bundle), bundle, queries,
-                                  load_answers(cfg), qrels, split, split_hash)
-    return {k: v for k, v in summary.items() if k not in ("qrels",)}
+    cache_dir = cfg.paths.resolve("cache_dir")
+    judge = build_judge(cfg.generation.judge, cache_dir)
+    summary = evaluate_generation(cfg, build_service(cfg, bundle, cache_dir), bundle, queries,
+                                  load_answers(cfg), qrels, split, split_hash, judge=judge)
+    return run_result(summary)
 
 
 def cmd_compare(args: argparse.Namespace) -> Any:
@@ -294,6 +336,10 @@ def cmd_compare(args: argparse.Namespace) -> Any:
 def cmd_report(args: argparse.Namespace) -> Any:
     from finder_lab.evaluation.reporting import check_metric_schemas, load_summaries, render_table
 
+    if args.backfill:
+        from finder_lab.evaluation.run_results import backfill_results
+
+        return backfill_results(args.runs_dir, args.results_dir, args.runs, dry_run=args.dry_run)
     if args.dry_run:
         return {"plan": "report", "table": args.table, "runs": args.runs}
     summaries = load_summaries(args.runs)
@@ -346,6 +392,8 @@ def build_parser() -> argparse.ArgumentParser:
     e = add("evaluate", help="phase 1 retrieval or phase 2 generation evaluation")
     e.add_argument("--phase", type=int, choices=[1, 2])
     e.add_argument("--split", choices=["dev", "test"])
+    e.add_argument("--rescore", metavar="RUN_DIR",
+                   help="phase 2: re-judge a saved run's generations (no regeneration)")
     c = add("compare", needs_config=False, help="paired significance + run diffs")
     c.add_argument("--a", required=True, help="baseline run dir (e.g. E3)")
     c.add_argument("--b", required=True, help="candidate run dir")
@@ -357,13 +405,20 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--allow-metric-schema-mismatch", action="store_true",
                    help="compare runs from different metric schemas (marked non-reportable)")
     r = add("report", needs_config=False,
-            help="render Tables 1-3 or the Stage 1 chunking tables from run summaries")
-    r.add_argument("--table", required=True, choices=list(TABLE_CHOICES))
-    r.add_argument("--runs", nargs="+", required=True)
+            help="render Tables 1-3, the Stage 1 chunking or the Stage 6 generation tables, "
+                 "or --backfill per-run results/<run_id>.json and .md files")
+    r.add_argument("--table", choices=list(TABLE_CHOICES))
+    r.add_argument("--runs", nargs="+",
+                   help="run dirs to tabulate (with --backfill: only these runs)")
     r.add_argument("--slice", default="all", choices=["all", "qualitative", "quantitative"])
     r.add_argument("--out")
     r.add_argument("--allow-metric-schema-mismatch", action="store_true",
                    help="render legacy-schema runs; their coverage cells are marked")
+    r.add_argument("--backfill", action="store_true",
+                   help="write missing results/<run_id>.json and regenerate results/<run_id>.md "
+                        "from every run's summary.json")
+    r.add_argument("--runs-dir", default="artifacts/runs", help="--backfill: run directories")
+    r.add_argument("--results-dir", default="results", help="--backfill: output directory")
     sv = add("serve", help="run the FastAPI POST /query service")
     sv.add_argument("--host", default="127.0.0.1")
     sv.add_argument("--port", type=int, default=8000)
@@ -378,7 +433,13 @@ HANDLERS = {
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "report":
+        if args.backfill and args.table:
+            parser.error("report: --backfill does not take --table")
+        if not args.backfill and not (args.table and args.runs):
+            parser.error("report: --table and --runs are required (or use --backfill)")
     try:
         if args.command == "compare":
             out = cmd_compare(args)

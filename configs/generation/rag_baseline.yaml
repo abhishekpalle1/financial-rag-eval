@@ -1,12 +1,17 @@
-# Phase 2 grounded generation on top of the frozen Phase 1 retriever.
-# Gemini generation needs FINDER_ALLOW_NETWORK=1 + GEMINI_API_KEY. The answer evaluation runs
-# on test, which is refused until configs/phase1_frozen.yaml has `frozen: true`
-# (use `--split dev` while iterating).
+# Phase 2 grounded generation on top of the frozen Phase 1 retriever (initial, budget baseline).
+# Per query: deterministic filters (0 LLM calls), single_pass generation (1 call) and one shared
+# judge call that scores Answer Correctness + Faithfulness; supporting metrics make no LLM call.
+# Gemini generation/judging needs FINDER_ALLOW_NETWORK=1 + GEMINI_API_KEY. The answer evaluation
+# runs on test, which is refused until configs/phase1_frozen.yaml has `frozen: true`
+# (use `--split dev` while iterating; `-o evaluation.max_queries=200 -o evaluation.stratify=true`
+# for a reproducible seeded sample).
 extends: ../phase1_frozen.yaml
 run_name: rag_baseline
 phase: 2
 evaluation:
   split: test
+filter:
+  mode: deterministic
 generation:
   top_k: 5
   hydrate_neighbors: 1
@@ -15,12 +20,43 @@ generation:
   min_term_coverage: 0.5
   require_citations: true
   max_reformulations: 2
-  workflow: single_pass     # "bounded" enables retrieve -> assess -> reformulate (max 2) -> abstain
+  workflow: single_pass     # "bounded" (optional experiment): retrieve -> assess -> reformulate (max 2) -> abstain
   llm:
     provider: gemini
-    model: gemini-3.5-flash
+    # Budget generator; rates below. A configured name does not guarantee the model is enabled
+    # for a given API key/region: run one small --split dev call first (docs/Generation_Evaluation.md).
+    model: gemini-3.5-flash-lite
     temperature: 0.0
     timeout_s: 30
     max_output_tokens: 1024
-  numeric: {rel_tol: 0.01, abs_tol: 0.0, match: last}
-  ragas_enabled: false      # requires the optional `ragas` extra and a judge LLM
+  numeric: {rel_tol: 0.01}  # runtime grounding check behind the API confidence (not a metric)
+  cache: true               # evaluation-only cache of generations (artifacts/cache/generation)
+  judge:
+    enabled: true
+    provider: gemini
+    # Explicit, independently configurable judge model: one call per answered query scores
+    # Answer Correctness + Faithfulness. Same provider as the generator (possible same-family
+    # bias): validate on a manually reviewed sample (docs/Generation_Evaluation.md) before citing.
+    model: gemini-3.1-flash-lite
+    temperature: 0.0
+    timeout_s: 60
+    max_output_tokens: 2048
+    prompt_version: judge-v2  # changing the rubric changes the judge cache key
+    cache: true             # artifacts/cache/judge
+  pricing:
+    # Gemini Developer API, Standard paid tier, text, USD per 1M tokens. The page lists output
+    # prices "including thinking tokens", so thinking tokens (reported separately from output
+    # tokens) use the output rate. Implicit context-caching discounts are not modelled (upper
+    # bound). Re-check the rates before each paid run; an unpriced model reports cost unknown.
+    currency: USD
+    basis: per_1m_tokens
+    source: "https://aistudio.google.com/docs/pricing (Standard tier, text; checked 2026-12-30)"
+    models:
+      gemini-3.5-flash-lite:   # generator
+        input_per_1m_tokens: 0.30
+        output_per_1m_tokens: 2.50
+        thinking_per_1m_tokens: 2.50
+      gemini-3.1-flash-lite:   # judge
+        input_per_1m_tokens: 0.25
+        output_per_1m_tokens: 1.50
+        thinking_per_1m_tokens: 1.50

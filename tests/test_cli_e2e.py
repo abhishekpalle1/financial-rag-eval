@@ -38,6 +38,12 @@ def test_full_flow(workspace: Path, smoke_cfg_path: Path, capsys):
     assert run_cli("evaluate", *cfg, "--phase", "1", "--split", "dev") == 0
     e3 = _out(capsys)
     assert e3["reportable"] is False and 0.0 <= e3["all"]["recall@10"] <= 1.0
+    res_dir = workspace / "results"
+    # stdout is exactly the per-run results JSON; the Markdown keeps every k
+    assert read_json(res_dir / f"{e3['run_id']}.json") == e3
+    assert e3["qualitative"].keys() <= e3["all"].keys()
+    e3_md = (res_dir / f"{e3['run_id']}.md").read_text(encoding="utf-8")
+    assert all(f"| all | @{k} |" in e3_md for k in (5, 10, 20, 50))
     e3_dir = Path(e3["run_dir"])
     summary = read_json(e3_dir / "summary.json")
     assert summary["reportable"] is False and summary["split"] == "dev"
@@ -62,7 +68,6 @@ def test_full_flow(workspace: Path, smoke_cfg_path: Path, capsys):
     assert e1["reportable"] is False
     assert any("revision" in r for r in read_json(e1_dir / "summary.json")["non_reportable_reasons"])
 
-    res_dir = workspace / "results"
     assert run_cli("compare", "--a", e1_dir, "--b", e3_dir, "--permutations", "200",
                    "--results-dir", res_dir) == 0
     cmp_out = _out(capsys)
@@ -101,7 +106,57 @@ def test_full_flow(workspace: Path, smoke_cfg_path: Path, capsys):
 
     assert run_cli("evaluate", *cfg, "--phase", "2", "--split", "dev") == 0
     gen = _out(capsys)
-    assert gen["reportable"] is False and 0.0 <= gen["abstention_rate"] <= 1.0
+    gen_dir = Path(gen["run_dir"])
+    assert read_json(res_dir / f"{gen['run_id']}.json") == gen
+    assert "qrels" not in gen and "skipped_query_ids" not in gen
+    gen_md = (res_dir / f"{gen['run_id']}.md").read_text(encoding="utf-8")
+    assert "## Stage 6" in gen_md and "| Judge rubric | judge-v2 |" in gen_md
+    gsum = read_json(gen_dir / "summary.json")
+    assert gsum["generation_eval_schema"]["version"] == 2 and gsum["reportable"] is False
+    assert any("offline_mock" in r for r in gsum["non_reportable_reasons"])
+    assert 0.0 <= gsum["abstention"]["rate"] <= 1.0
+    assert gsum["answer_correctness"]["n_eligible"] == gsum["n_queries"] > 0
+    assert gsum["judge"]["n_requested"] == gsum["judge"]["n_answered"]  # one call per answer
+    assert gsum["usage"]["total"]["paid_calls"] == 0  # offline stand-ins only
+    assert gsum["usage"]["total"]["cost"] == 0.0 and gsum["sample"]["n_selected"] > 0
+    grows = read_jsonl(gen_dir / "per_query.jsonl")
+    for r in grows:
+        assert r["outcome"] in ("answered", "abstained", "generation_error")
+        assert sum(e["role"] == "judge" for e in r["llm_calls"]) == (r["outcome"] == "answered")
+        assert len(r["context_hash"]) == 64 and "answer_correct" in r and "claims" in r
+
+    assert run_cli("report", "--table", "generation", "--runs", gen_dir) == 0
+    stage6 = capsys.readouterr().out
+    assert "| Answer Correctness |" in stage6 and "| Cost / Query |" in stage6 and "†" in stage6
+    assert "| Judge rubric | judge-v2 |" in stage6
+
+    assert run_cli("evaluate", *cfg, "--phase", "2", "--split", "dev") == 0  # all cached now
+    again = read_json(Path(_out(capsys)["run_dir"]) / "summary.json")
+    assert again["usage"]["by_role"]["generation"]["cache_hits"] == again["n_queries"]
+    assert again["judge"]["n_cache_hits"] == again["judge"]["n_answered"]
+    assert again["slices"]["all"]["metrics"] == {**gsum["slices"]["all"]["metrics"],
+                                                 "p50_latency_ms": None, "p95_latency_ms": None}
+
+    # A judge change re-judges every answer but reuses every cached generation.
+    assert run_cli("evaluate", *cfg, "--phase", "2", "--split", "dev", "-o",
+                   "generation.judge.model=offline-mock-judge-b") == 0
+    rejudged = read_json(Path(_out(capsys)["run_dir"]) / "summary.json")
+    assert rejudged["usage"]["by_role"]["generation"]["cache_hits"] == rejudged["n_queries"]
+    assert rejudged["judge"]["n_cache_hits"] == 0
+    assert rejudged["judge"]["n_requested"] == rejudged["judge"]["n_answered"]
+
+    assert run_cli("evaluate", *cfg, "--rescore", gen_dir, "-o",
+                   "generation.judge.enabled=false") == 0
+    rescore_out = _out(capsys)
+    assert read_json(res_dir / f"{rescore_out['run_id']}.json") == rescore_out
+    assert f"- rescored from: `{gsum['run_id']}`" in (
+        res_dir / f"{rescore_out['run_id']}.md").read_text(encoding="utf-8")
+    rescored = read_json(Path(rescore_out["run_dir"]) / "summary.json")
+    assert rescored["rescored_from"] == gsum["run_id"]
+    assert rescored["n_queries"] == gsum["n_queries"]
+    assert rescored["judge"]["n_requested"] == 0
+    assert any("judge disabled" in r for r in rescored["non_reportable_reasons"])
+    assert rescored["usage"]["by_role"]["generation"] == gsum["usage"]["by_role"]["generation"]
 
     assert run_cli("tune", *cfg) == 0
     tuned = _out(capsys)
