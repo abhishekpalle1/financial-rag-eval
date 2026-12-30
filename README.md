@@ -9,7 +9,7 @@ Reproducible financial retrieval and grounded generation on [FinDER](https://hug
 ## AI Engineering Highlights
 
 - **Leak-free splits.** A grouped, deduplicated ~70/30 `dev`/`test` split that can't be overwritten (`split_hash`). All tuning uses `dev`. `tune`/`evaluate --split test` exit 2 (`LeakageError`) unless the config sets `frozen: true`.
-- **Provenance-gated reporting.** Runs record `config_hash`, `corpus_hash`, `split_hash`, model revisions, hardware and the `metric_schema` version. Offline stand-ins or an unpinned or mismatched `dataset.revision` force `"reportable": false`. `compare`/`report` refuse runs from an older metric schema.
+- **Provenance-gated reporting.** Runs record `config_hash`, `corpus_hash`, `split_hash`, model revisions, hardware and the `metric_schema` version. Offline stand-ins, or a corpus not verifiably built from the pinned `dataset.revision` commit SHA (see [Dataset provenance](#dataset-provenance)), force `"reportable": false`. `compare`/`report` refuse runs from an older metric schema.
 - **Paired statistics.** Sign-flip permutation tests (10,000 permutations) and bootstrap 95% CIs against E3, plus fixed/regressed query diffs, for each of the qualitative and quantitative slices.
 - **Failure taxonomy.** One deterministic tag per failed query: `MAPPING_ERROR` → `FILTER_CLIFF` → `CHUNKING_MISS` → `RETRIEVAL_MISS` → `RERANKER_DROP` → `CONTEXT_TRUNCATION` → `GENERATION_FAITHFULNESS` → `NUMERIC_REASONING_FAIL` → `ABSTENTION_ERROR`. Unmapped and ambiguous gold is reported explicitly: kept out of chunk-level metrics, counted with zero coverage in PartialCov/Cov/AllEv, never silently scored as irrelevant.
 - **Grounded generation.** Required `[Ref n]` citations; numbers are checked against the cited context (±1%) to set the API `confidence`. Weak evidence or an LLM timeout leads to abstention, never a 500. At most 2 reformulations.
@@ -32,7 +32,7 @@ uv sync --extra dev --extra api --extra data --extra retrieval --extra llm   # r
 
 `uv run finder-lab <command> --config <yaml> [-o key.path=value ...] [--dry-run]`. Configs chain with `extends:`; `--dry-run` prints the resolved plan with no side effects.
 
-Commands: `download`, `inspect-data`, `prepare`, `split`, `chunk`, `index`, `tune`, `evaluate` (`--phase 1|2`, `--split dev|test`, `--rescore RUN_DIR`), `compare`, `report` (`--table ladder|filters|embeddings|chunking|generation`, or `--backfill [--runs-dir DIR] [--results-dir DIR] [--runs RUN_DIR ...] [--dry-run]`), `serve` (`GET /health`, `POST /query`). `compare` and `report` exit 2 (`MetricSchemaError`) on runs not computed under the current metric schema (v2), or for Phase 2 the current generation eval schema (v2), unless given `--allow-metric-schema-mismatch`.
+Commands: `download`, `verify-data` (`--no-stamp`), `inspect-data`, `prepare`, `split`, `chunk`, `index`, `tune`, `evaluate` (`--phase 1|2`, `--split dev|test`, `--rescore RUN_DIR`), `compare`, `report` (`--table ladder|filters|embeddings|chunking|generation`, or `--backfill [--runs-dir DIR] [--results-dir DIR] [--runs RUN_DIR ...] [--dry-run]`), `serve` (`GET /health`, `POST /query`). `compare` and `report` exit 2 (`MetricSchemaError`) on runs not computed under the current metric schema (v2), or for Phase 2 the current generation eval schema (v2), unless given `--allow-metric-schema-mismatch`.
 
 **Where outputs go:** `artifacts/runs/<run_id>/` (`summary.json`, `run.json`, `config.json`, `per_query.jsonl`, `failures.jsonl`, `failure_audit_sample.jsonl`) plus `results/<run_id>.json` and `results/<run_id>.md`, where `<run_id>` = `<UTC timestamp>_<run_name slug>_<config_hash[:8]>`. Every `evaluate` (and `--rescore`) writes both: the JSON is exactly what `evaluate` prints (Phase 1: `run_id`, `run_dir`, `reportable`, `non_reportable_reasons` and the `all`/`qualitative`/`quantitative` metric dicts; Phase 2: `summary.json` minus `qrels`/`skipped_query_ids`), and the Markdown has the run bullets, the @10 slice table (fallback %, cliff %, p95 ms), a metrics-by-k table (every metric at @5/@10/@20/@50; `—` only where a value is missing, e.g. no query in the slice defines it or the run predates a metric) and failure tags (Phase 2: the Stage 6 table). `report --backfill` rebuilds them from `artifacts/runs/`: it writes missing JSON, keeps existing JSON and rewrites every Markdown file. Chunks go to `artifacts/chunks/<strategy>/`; indexes to `artifacts/indexes/<strategy>/<strategy>__<text_field>/` (`chunking.max_filings: N` appends `__first<N>`). Phase 2 caches generations and judgments in `artifacts/cache/` (`paths.cache_dir`).
 
@@ -73,9 +73,10 @@ Unmapped `gold.jsonl` references have no span in `filings.jsonl`, so no local re
 - **Phase 2:** [rag_baseline.yaml](configs/generation/rag_baseline.yaml) sets `workflow: single_pass` (`bounded` is an optional experiment), the generator `generation.llm.model: gemini-3.5-flash-lite`, `generation.judge` (independent model `gemini-3.1-flash-lite`, timeout, token limit, `prompt_version: judge-v2`, cache) and `generation.pricing` (per-model rates with a `source` and check date). A model, or a token type, without a rate is reported as unknown cost, never 0. See [Phase 2 models and pricing](#phase-2-models-and-pricing).
 
 ```bash
-# Stage 0: prep (download needs network; see credentials below)
-FINDER_ALLOW_NETWORK=1 uv run finder-lab download --config configs/base.yaml   # refuses unpinned dataset.revision; --allow-unpinned => non-reportable
-uv run finder-lab inspect-data --config configs/base.yaml   # n_with_ticker/n_with_year confirm member_pattern; no duplicate IDs; checksums after prepare
+# Stage 0: prep (download needs network + HF_TOKEN; see Dataset provenance below)
+FINDER_ALLOW_NETWORK=1 uv run finder-lab download --config configs/base.yaml   # needs a 40-char SHA in dataset.revision; verifies hashes against that commit
+FINDER_ALLOW_NETWORK=1 uv run finder-lab verify-data --config configs/base.yaml   # alternative: verify raw files already on disk (no re-download)
+uv run finder-lab inspect-data --config configs/base.yaml   # n_with_ticker/n_with_year confirm member_pattern; checksums; dataset_reportability.reasons must be []
 uv run finder-lab prepare      --config configs/base.yaml   # --limit-filings N for a subset; also writes mapping_audit_sample.jsonl
 uv run finder-lab split        --config configs/base.yaml   # writes splits.json; immutable without --force
 
@@ -297,7 +298,7 @@ Diagnostics in each run's `summary.json`:
 
 These extend the [Highlights](#ai-engineering-highlights):
 - Runs also record a timestamp.
-- `evaluation/runner.py::non_reportable_reasons` decides reportability (stand-ins, unpinned `dataset.revision`, or a corpus from another revision).
+- `evaluation/runner.py::non_reportable_reasons` decides reportability (stand-ins, or dataset reasons from `ingestion/provenance.py::dataset_reasons`: unpinned or non-SHA `dataset.revision`, no corpus manifest, a corpus from another revision, or unverified/mismatched provenance hashes).
 - Misaligned chunk-ID lists raise `IndexAlignmentError`.
 - Gated components without `FINDER_ALLOW_NETWORK=1` raise `NetworkDisabledError` (exit 2).
 
@@ -308,6 +309,7 @@ These extend the [Highlights](#ai-engineering-highlights):
 | Variable | Needed for |
 |---|---|
 | `FINDER_ALLOW_NETWORK=1` | Any remote call (Hugging Face, Gemini/Voyage, SEC EDGAR, weight downloads) |
+| `HF_TOKEN` | `download` / `verify-data`: FinDER is gated, so use a token for an account that accepted its terms (or `hf auth login`) |
 | `GEMINI_API_KEY` | `gemini-embedding-2`, the `llm_primary` filter, Phase 2 generation and the Phase 2 judge |
 | `VOYAGE_API_KEY` | `voyage-4-large` |
 | `SEC_USER_AGENT` | Optional EDGAR lookup, e.g. `"Your Name you@example.com"` |
@@ -318,6 +320,52 @@ These extend the [Highlights](#ai-engineering-highlights):
 > - `uv sync --offline` installs from the cache; `FINDER_ALLOW_NETWORK` doesn't gate uv.
 >
 > **Lockfile intentionally deferred.** The local `uv.lock` is gitignored; don't force-add it. To adopt one, drop the ignore entry, commit the output of `uv lock`, and switch CI and the [Dockerfile](Dockerfile) to `uv sync --locked`.
+
+### Dataset provenance
+
+A run is reportable only if its corpus is tied, by hash, to one commit of `Linq-AI-Research/FinDER`. The chain:
+1. `dataset.revision` in [configs/base.yaml](configs/base.yaml) holds a full 40-character commit SHA. A branch (`main`), tag or short SHA is rejected.
+2. `download` (fetch at that commit) or `verify-data` (check files already on disk) writes `data/raw/download_manifest.json` only if, at that commit:
+   - the local `10-k.zip` SHA-256 equals the upstream SHA-256 (Hub LFS metadata), and
+   - the local QA records hash equals the upstream `train` split's hash. This is a canonical per-record hash, so JSONL formatting doesn't matter, but a CSV or Parquet re-export with changed types fails.
+
+   A failed check writes nothing.
+3. `prepare` copies that record into `corpus_manifest.json` (`dataset_revision`, `provenance`) only if the files it parses are byte-identical to the verified ones. Otherwise `dataset_revision` is `null`. The configured revision is never copied in unchecked.
+4. `evaluate` requires `dataset.revision` == `dataset_revision` == `provenance.revision`, with matching repo, split and hashes. A corpus manifest is required: a pinned SHA alone isn't enough.
+
+**Get the SHA**:
+- **Web:** on the dataset page, open *Files and versions → History* and copy the full commit hash.
+- **CLI** (with `HF_TOKEN` set):
+
+  ```bash
+  uv run python -c "from huggingface_hub import HfApi; print(HfApi().dataset_info('Linq-AI-Research/FinDER').sha)"
+  ```
+
+If you already have data, verify it against the commit you believe it came from. If the check fails, try older commits from *History*, or re-download.
+
+```bash
+uv sync --extra dev --extra api --extra data
+export HF_TOKEN=hf_...; export FINDER_ALLOW_NETWORK=1      # PowerShell: $env:HF_TOKEN="hf_..."; $env:FINDER_ALLOW_NETWORK="1"
+# set dataset.revision: <sha> in configs/base.yaml, then either
+uv run finder-lab verify-data --config configs/base.yaml   # existing data/raw files; stamps an existing corpus_manifest.json if its hashes match
+uv run finder-lab download    --config configs/base.yaml   # or: fresh download at the pinned commit (replaces data/raw files)
+uv run finder-lab inspect-data --config configs/base.yaml  # download_checks.verified_revision == <sha>; dataset_reportability.reasons == [] after prepare
+```
+
+**What to rebuild:**
+
+| Outcome | Rebuild |
+|---|---|
+| `verify-data` stamps the existing corpus (`corpus_manifest.stamped: true`) | Nothing. `filings.jsonl`, `gold.jsonl`, `splits.json`, chunks and indexes are reused because `corpus_hash` is unchanged. Re-run `tune`/`evaluate` to get reportable runs. |
+| Raw files verified, but the corpus was prepared from other bytes | `prepare` → `chunk` → `index` → `tune`/`evaluate`. |
+| Fresh `download` | `prepare` → `chunk` → `index` → `tune`/`evaluate`. |
+
+Notes:
+- Don't `split --force` unless the query IDs changed. `splits.json` is immutable, and `prepare` never touches it.
+- Replaced manifests are kept once as `*.pre-verify.json`.
+- Old runs keep their non-reportable `summary.json`.
+- Pinning changes `config_hash`, so new run IDs differ.
+- Confirm `"reportable": true` and `"non_reportable_reasons": []` in `artifacts/runs/<run_id>/summary.json` (and `results/<run_id>.json`). Runs with offline stand-in backends stay non-reportable regardless.
 
 ### API
 

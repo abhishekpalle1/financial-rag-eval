@@ -26,6 +26,7 @@ from finder_lab.evaluation.qrels import QueryQrels, qrels_report
 from finder_lab.evaluation.run_results import write_run_results
 from finder_lab.evaluation.splits import guard_split
 from finder_lab.indexing.store import IndexBundle, slug
+from finder_lab.ingestion.provenance import dataset_reasons
 from finder_lab.retrieval.pipeline import RetrievalPipeline, RetrievalResult
 from finder_lab.schemas import Query, Run
 from finder_lab.utils.hashing import hash_obj
@@ -55,15 +56,10 @@ def corpus_manifest(cfg: ExperimentConfig) -> dict[str, Any] | None:
 
 
 def non_reportable_reasons(cfg: ExperimentConfig, manifest: dict[str, Any] | None = None) -> list[str]:
-    """Offline stand-ins or an unpinned / mismatched corpus make a run a smoke test, never a
-    reportable result. ``manifest`` is the prepared ``corpus_manifest.json`` when available."""
-    reasons = []
-    revision = cfg.dataset.revision
-    if not revision:
-        reasons.append("dataset revision not pinned (corpus provenance unverified)")
-    elif manifest is not None and manifest.get("dataset_revision") != revision:
-        reasons.append(f"corpus was prepared from revision {manifest.get('dataset_revision')!r}, "
-                       f"config pins {revision!r}")
+    """Offline stand-ins or an unpinned / unverified corpus make a run a smoke test, never a
+    reportable result. ``manifest`` is the prepared ``corpus_manifest.json`` (``None`` if absent);
+    the dataset checks are in ``ingestion.provenance.dataset_reasons``."""
+    reasons = dataset_reasons(cfg.dataset, manifest)
     comps = cfg.retrieval.components
     if "dense" in comps and cfg.index.dense.kind in STAND_IN_KINDS["dense"]:
         reasons.append(f"dense encoder is offline stand-in '{cfg.index.dense.kind}'")

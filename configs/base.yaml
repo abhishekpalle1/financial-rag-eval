@@ -20,7 +20,8 @@ paths:
 
 dataset:
   hf_repo: Linq-AI-Research/FinDER
-  revision: null            # pin the dataset commit SHA before `finder-lab download`
+  revision: null            # full 40-char commit SHA of hf_repo; a branch/tag/short SHA is non-reportable.
+                            # Pin it, then `download` or `verify-data` (README "Dataset provenance").
   split: train
   archive_filename: 10-k.zip
   slice_field: reasoning    # reasoning == true -> quantitative slice (~15.5%)

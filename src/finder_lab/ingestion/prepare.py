@@ -21,8 +21,16 @@ from finder_lab.ingestion.evidence_mapping import (
 )
 from finder_lab.ingestion.finder_dataset import load_finder_records, parse_references, to_query
 from finder_lab.ingestion.manifest import build_corpus_manifest
+from finder_lab.ingestion.provenance import download_manifest_path
 from finder_lab.schemas import Filing, Gold, Query
-from finder_lab.utils.io import ensure_dir, iter_jsonl, read_jsonl, write_json, write_jsonl
+from finder_lab.utils.io import (
+    ensure_dir,
+    iter_jsonl,
+    read_json,
+    read_jsonl,
+    write_json,
+    write_jsonl,
+)
 
 
 def processed_paths(cfg: ExperimentConfig) -> dict[str, Path]:
@@ -95,7 +103,10 @@ def prepare(cfg: ExperimentConfig, limit_filings: int | None = None) -> dict[str
         gold = apply_reviews(gold, iter_jsonl(paths["reviews"]))
     write_jsonl(paths["gold"], gold)
 
-    manifest = build_corpus_manifest(filings, zip_path, qa_path, cfg.dataset.revision)
+    dm_path = download_manifest_path(qa_path)
+    manifest = build_corpus_manifest(
+        filings, zip_path, qa_path, read_json(dm_path) if dm_path.exists() else None
+    )
     write_json(paths["manifest"], manifest)
     categories = {q.query_id: q.category for q in queries}
     report = mapping_report(gold, categories)
@@ -113,6 +124,8 @@ def prepare(cfg: ExperimentConfig, limit_filings: int | None = None) -> dict[str
         "n_filings": len(filings),
         "n_queries": len(queries),
         "corpus_hash": manifest["corpus_hash"],
+        "dataset_revision": manifest["dataset_revision"],
+        "provenance_verified": manifest["provenance"]["verified"],
         "mapping": report["by_status"],
         "output_dir": str(paths["root"]),
     }

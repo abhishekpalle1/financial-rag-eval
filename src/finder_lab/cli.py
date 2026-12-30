@@ -1,7 +1,7 @@
 """``finder-lab`` command line interface.
 
-Commands: download, inspect-data, prepare, split, chunk, index, tune, evaluate, compare, report,
-serve. Every command takes ``--config`` (YAML, may ``extends:`` others), repeatable
+Commands: download, verify-data, inspect-data, prepare, split, chunk, index, tune, evaluate,
+compare, report, serve. Every command takes ``--config`` (YAML, may ``extends:`` others), repeatable
 ``--override key.path=value`` and ``--dry-run`` (print the resolved plan, no side effects).
 """
 
@@ -19,14 +19,15 @@ from finder_lab.evaluation.metrics import MetricSchemaError
 from finder_lab.evaluation.reporting import TABLE_CHOICES
 from finder_lab.evaluation.splits import LeakageError
 from finder_lab.indexing.store import IndexAlignmentError
+from finder_lab.ingestion.provenance import ProvenanceError
 from finder_lab.retrieval.factory import ConfigError
 from finder_lab.utils.env import NetworkDisabledError
 from finder_lab.utils.hashing import sha256_file
 from finder_lab.utils.io import read_json, write_json
 
 COMMANDS = (
-    "download", "inspect-data", "prepare", "split", "chunk", "index", "tune", "evaluate",
-    "compare", "report", "serve",
+    "download", "verify-data", "inspect-data", "prepare", "split", "chunk", "index", "tune",
+    "evaluate", "compare", "report", "serve",
 )
 
 
@@ -57,17 +58,44 @@ def index_root(cfg: ExperimentConfig) -> Path:
 # --- commands -------------------------------------------------------------------------------
 def cmd_download(cfg: ExperimentConfig, args: argparse.Namespace) -> Any:
     if args.dry_run:
-        return {"plan": "download FinDER from Hugging Face", "repo": cfg.dataset.hf_repo,
-                "revision": cfg.dataset.revision, "requires": "FINDER_ALLOW_NETWORK=1"}
+        return {"plan": "download FinDER from Hugging Face and verify it",
+                "repo": cfg.dataset.hf_repo,
+                "revision": cfg.dataset.revision,
+                "requires": "FINDER_ALLOW_NETWORK=1, HF_TOKEN with FinDER access"}
     from finder_lab.ingestion.download import download_finder
 
     return download_finder(cfg, allow_unpinned=args.allow_unpinned)
+
+
+def cmd_verify(cfg: ExperimentConfig, args: argparse.Namespace) -> Any:
+    from finder_lab.ingestion.prepare import processed_paths
+    from finder_lab.ingestion.provenance import ProvenanceError, download_manifest_path
+
+    qa = cfg.paths.resolve("raw_qa")
+    if args.dry_run:
+        return {"plan": "verify existing raw files against the pinned Hugging Face commit",
+                "repo": cfg.dataset.hf_repo, "revision": cfg.dataset.revision,
+                "writes": [str(download_manifest_path(qa)),
+                           None if args.no_stamp else str(processed_paths(cfg)["manifest"])],
+                "requires": "FINDER_ALLOW_NETWORK=1, HF_TOKEN with FinDER access"}
+    from finder_lab.ingestion.download import verify_existing
+
+    report = verify_existing(cfg, stamp_corpus=not args.no_stamp)
+    if not report["verified"]:
+        raise ProvenanceError("local data does not match the pinned revision: "
+                              + "; ".join(report["problems"]))
+    return report
 
 
 def cmd_inspect(cfg: ExperimentConfig, args: argparse.Namespace) -> Any:
     from finder_lab.ingestion.archive import inspect_archive
     from finder_lab.ingestion.finder_dataset import load_finder_records, validate_records
     from finder_lab.ingestion.prepare import processed_paths
+    from finder_lab.ingestion.provenance import (
+        dataset_reasons,
+        download_manifest_path,
+        download_manifest_problems,
+    )
 
     qa, zp = cfg.paths.resolve("raw_qa"), cfg.paths.resolve("raw_zip")
     if args.dry_run:
@@ -75,14 +103,29 @@ def cmd_inspect(cfg: ExperimentConfig, args: argparse.Namespace) -> Any:
     out: dict[str, Any] = {"raw_qa": str(qa), "raw_zip": str(zp)}
     out["qa"] = validate_records(load_finder_records(qa)) if qa.exists() else "MISSING"
     out["archive"] = inspect_archive(zp, cfg.dataset) if zp.exists() else "MISSING"
+    zip_sha = sha256_file(zp) if zp.exists() else None
+    qa_sha = sha256_file(qa) if qa.exists() else None
+    dm_path = download_manifest_path(qa)
+    dm = read_json(dm_path) if dm_path.exists() else None
+    dm_problems = download_manifest_problems(dm)
+    if dm is not None and not dm_problems:
+        if zip_sha != dm["archive_sha256"]:
+            dm_problems.append("raw archive changed since it was verified")
+        if qa_sha != dm["qa_sha256"]:
+            dm_problems.append("raw QA file changed since it was verified")
+    out["download_checks"] = {"verified_revision": None if dm_problems else dm["revision"],
+                              "problems": dm_problems}
     manifest_path = processed_paths(cfg)["manifest"]
-    if manifest_path.exists():
-        m = read_json(manifest_path)
+    manifest = read_json(manifest_path) if manifest_path.exists() else None
+    if manifest is not None:
         out["manifest_checks"] = {
-            "archive_sha256_ok": zp.exists() and sha256_file(zp) == m["archive_sha256"],
-            "qa_sha256_ok": qa.exists() and sha256_file(qa) == m["qa_sha256"],
-            "dataset_revision": m.get("dataset_revision"),
+            "archive_sha256_ok": zip_sha == manifest["archive_sha256"],
+            "qa_sha256_ok": qa_sha == manifest["qa_sha256"],
+            "dataset_revision": manifest.get("dataset_revision"),
+            "provenance_verified": (manifest.get("provenance") or {}).get("verified", False),
         }
+    out["dataset_reportability"] = {"configured_revision": cfg.dataset.revision,
+                                    "reasons": dataset_reasons(cfg.dataset, manifest)}
     return out
 
 
@@ -379,8 +422,12 @@ def build_parser() -> argparse.ArgumentParser:
         return sp
 
     d = add("download", help="download FinDER (network-gated)")
-    d.add_argument("--allow-unpinned", action="store_true")
-    add("inspect-data", help="validate raw QA, archive and manifest checksums")
+    d.add_argument("--allow-unpinned", action="store_true",
+                   help="download the default branch (runs stay non-reportable until pinned)")
+    v = add("verify-data", help="verify existing raw files against the pinned commit (network)")
+    v.add_argument("--no-stamp", action="store_true",
+                   help="only write the verified download manifest; leave corpus_manifest.json")
+    add("inspect-data", help="validate raw QA, archive, checksums and dataset provenance")
     pr = add("prepare", help="parse filings, map evidence spans")
     pr.add_argument("--limit-filings", type=int)
     s = add("split", help="reproducible dev/test split")
@@ -426,7 +473,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 HANDLERS = {
-    "download": cmd_download, "inspect-data": cmd_inspect, "prepare": cmd_prepare,
+    "download": cmd_download, "verify-data": cmd_verify, "inspect-data": cmd_inspect,
+    "prepare": cmd_prepare,
     "split": cmd_split, "chunk": cmd_chunk, "index": cmd_index, "tune": cmd_tune,
     "evaluate": cmd_evaluate, "serve": cmd_serve,
 }
@@ -448,7 +496,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             out = HANDLERS[args.command](load_cfg(args), args)
     except (LeakageError, NetworkDisabledError, IndexAlignmentError, ConfigError,
-            MetricSchemaError, FileNotFoundError) as exc:
+            MetricSchemaError, ProvenanceError, FileNotFoundError) as exc:
         print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
     if isinstance(out, str):

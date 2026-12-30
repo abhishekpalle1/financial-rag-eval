@@ -176,7 +176,7 @@ def test_test_split_requires_frozen(built, capsys):
 
 def test_dry_run_has_no_side_effects(workspace: Path, smoke_cfg_path: Path, capsys):
     before = _files(workspace)
-    for cmd in ("prepare", "split", "chunk", "index", "tune", "serve", "download"):
+    for cmd in ("prepare", "split", "chunk", "index", "tune", "serve", "download", "verify-data"):
         assert run_cli(cmd, "--config", smoke_cfg_path, "--dry-run") == 0, cmd
         assert "plan" in _out(capsys)
     assert _files(workspace) == before
@@ -191,7 +191,11 @@ def test_reportability_requires_pinned_matching_corpus(smoke_cfg_path: Path):
     clean = {"retrieval": {"components": ["bm25"]}}
     assert non_reportable_reasons(load_config(smoke_cfg_path, clean)) == [
         "dataset revision not pinned (corpus provenance unverified)"]
-    pinned = load_config(smoke_cfg_path, {**clean, "dataset": {"revision": "abc123"}})
-    assert non_reportable_reasons(pinned) == []
-    assert non_reportable_reasons(pinned, {"dataset_revision": "abc123"}) == []
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    pinned = load_config(smoke_cfg_path, {**clean, "dataset": {"revision": sha}})
+    # a pinned SHA alone proves nothing: the corpus must carry matching verified provenance
+    assert "no corpus manifest" in non_reportable_reasons(pinned)[0]
+    assert "provenance unverified" in non_reportable_reasons(pinned, {"dataset_revision": sha})[0]
     assert "prepared from revision None" in non_reportable_reasons(pinned, {"dataset_revision": None})[0]
+    short = load_config(smoke_cfg_path, {**clean, "dataset": {"revision": "abc123"}})
+    assert "not a 40-character commit SHA" in non_reportable_reasons(short)[0]
