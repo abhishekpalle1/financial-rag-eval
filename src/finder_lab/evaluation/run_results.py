@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from finder_lab.evaluation.metrics import NDCG_MAX_K, PRECISION_MAX_K, metric_schema_version
+from finder_lab.evaluation.metrics import metric_schema_version
 from finder_lab.evaluation.reporting import DASH, judge_rubric, render_generation
 from finder_lab.utils.io import ensure_dir, read_json, write_json
 
@@ -117,9 +117,8 @@ def retrieval_markdown(summary: dict[str, Any]) -> str:
             for k in ks:
                 vals = " | ".join(_num(metrics.get(f"{fam}@{k}")) for fam in K_FAMILIES)
                 lines.append(f"| {name} | @{k} | {vals} |")
-        lines += ["", f"{DASH} = not defined at this k (precision up to @{PRECISION_MAX_K}, "
-                  f"nDCG up to @{NDCG_MAX_K}, MRR at @10 only) or no query in the slice defines "
-                  "it."]
+        lines += ["", f"{DASH} = not in this run's summary (e.g. a run saved before every metric "
+                  "was computed at every k) or no query in the slice defines it."]
     tags = (slices.get("all") or {}).get("failure_tags") or {}
     if tags:
         lines += ["", "Failure tags: " + ", ".join(f"{k}={v}" for k, v in tags.items())]

@@ -250,7 +250,7 @@ Evaluate candidate embedding models across the exact same frozen chunks while ho
 
 # 8\. Metrics and reporting
 
-**Phase 1 Retrieval Metrics:** Report `Recall@5/10/20/50`, `Precision@5/10/20`, `nDCG@5/10`, `MRR@10`, `Hit@5/10`, `MAP@K`, Evidence Coverage (`Cov@10`), All-Evidence Rate (`AllEv@10`), and `p50`/`p95` latency (computed over span-mapped `qrels` with unmapped references explicitly excluded/reported from denominators). Stratify all metrics across **qualitative (\~84.5%) vs. quantitative (\~15.5%)** slices and run paired statistical significance tests anchored to `E3`.
+**Phase 1 Retrieval Metrics:** Report `Recall@k`, `Precision@k`, `nDCG@k`, `MRR@k`, `Hit@k`, `MAP@k`, Evidence Coverage (`Cov@k`), All-Evidence Rate (`AllEv@k`) at every configured cutoff (`k` = 5/10/20/50; headline tables use @10), and `p50`/`p95` latency (computed over span-mapped `qrels` with unmapped references explicitly excluded/reported from denominators). Stratify all metrics across **qualitative (\~84.5%) vs. quantitative (\~15.5%)** slices and run paired statistical significance tests anchored to `E3`.
 
 > **Implementation note (metric schema v2):** `Cov@k`, `AllEv@k` and the added `PartialCov@k` are span-based in `finder-lab`: a reference counts as covered only when the union of the top-k chunks' source spans covers 100% of its canonical span. For these three reference-level metrics, references whose mapping failed stay **in** the denominator with zero coverage and are reported separately (mapping-failure counts and rate in `summary.json`). The exclusion above still applies to the chunk-level metrics (Recall/Precision/nDCG/MRR/Hit/MAP). See `docs/Retrieval Metrics.md`.
 

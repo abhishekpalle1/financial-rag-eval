@@ -1,11 +1,14 @@
 """IR metrics over chunk-level binary relevance plus span-level reference coverage.
 
+Every metric is computed at every cutoff in ``metric_ks(evaluation.k_values)`` (the configured
+k values plus 10, the headline and ``ndcg@10`` tuning cutoff).
+
 Chunk-level (only for queries with chunk relevance labels; R = union of relevant chunks):
 
 * ``recall@k``   = |top-k ∩ R| / |R|
 * ``precision@k``= |top-k ∩ R| / k
 * ``ndcg@k``     = binary-gain DCG / ideal DCG with min(|R|, k) relevant items
-* ``mrr@10``     = 1 / rank of the first relevant chunk within the top 10 (0 if none)
+* ``mrr@k``      = 1 / rank of the first relevant chunk within the top k (0 if none)
 * ``hit@k``      = 1 if any relevant chunk is in the top k
 * ``map@k``      = sum_i P@i * rel_i / min(|R|, k)
 
@@ -29,9 +32,6 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from finder_lab.evaluation.qrels import QueryQrels
-
-PRECISION_MAX_K = 20
-NDCG_MAX_K = 10
 
 METRIC_SCHEMA_VERSION = 2
 LEGACY_METRIC_SCHEMA_VERSION = 1  # summaries without ``metric_schema``
@@ -77,6 +77,7 @@ def query_metrics(
 ) -> dict[str, float]:
     relevant = frozenset(qrels.relevant)
     rel_flags = [cid in relevant for cid in retrieved]
+    first_rank = next((i for i, f in enumerate(rel_flags, start=1) if f), None)
     chunk_level = qrels.evaluable
     out: dict[str, float] = {}
     for k in metric_ks(k_values):
@@ -84,12 +85,11 @@ def query_metrics(
             flags = rel_flags[:k]
             n_rel = sum(flags)
             out[f"recall@{k}"] = n_rel / len(relevant) if relevant else 0.0
-            if k <= PRECISION_MAX_K:
-                out[f"precision@{k}"] = n_rel / k
-            if k <= NDCG_MAX_K:
-                dcg = sum(1.0 / math.log2(i + 2) for i, f in enumerate(flags) if f)
-                idcg = sum(1.0 / math.log2(i + 2) for i in range(min(len(relevant), k)))
-                out[f"ndcg@{k}"] = dcg / idcg if idcg else 0.0
+            out[f"precision@{k}"] = n_rel / k
+            dcg = sum(1.0 / math.log2(i + 2) for i, f in enumerate(flags) if f)
+            idcg = sum(1.0 / math.log2(i + 2) for i in range(min(len(relevant), k)))
+            out[f"ndcg@{k}"] = dcg / idcg if idcg else 0.0
+            out[f"mrr@{k}"] = 1.0 / first_rank if first_rank and first_rank <= k else 0.0
             out[f"hit@{k}"] = 1.0 if n_rel else 0.0
             hits = 0
             ap = 0.0
@@ -103,13 +103,6 @@ def query_metrics(
             out[f"partialcov@{k}"] = sum(f for f, _ in cov) / len(cov)
             out[f"cov@{k}"] = sum(c for _, c in cov) / len(cov)
             out[f"allev@{k}"] = 1.0 if all(c for _, c in cov) else 0.0
-    if chunk_level:
-        rr = 0.0
-        for i, f in enumerate(rel_flags[:10], start=1):
-            if f:
-                rr = 1.0 / i
-                break
-        out["mrr@10"] = rr
     return out
 
 

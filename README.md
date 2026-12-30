@@ -34,7 +34,7 @@ uv sync --extra dev --extra api --extra data --extra retrieval --extra llm   # r
 
 Commands: `download`, `inspect-data`, `prepare`, `split`, `chunk`, `index`, `tune`, `evaluate` (`--phase 1|2`, `--split dev|test`, `--rescore RUN_DIR`), `compare`, `report` (`--table ladder|filters|embeddings|chunking|generation`, or `--backfill [--runs-dir DIR] [--results-dir DIR] [--runs RUN_DIR ...] [--dry-run]`), `serve` (`GET /health`, `POST /query`). `compare` and `report` exit 2 (`MetricSchemaError`) on runs not computed under the current metric schema (v2), or for Phase 2 the current generation eval schema (v2), unless given `--allow-metric-schema-mismatch`.
 
-**Where outputs go:** `artifacts/runs/<run_id>/` (`summary.json`, `run.json`, `config.json`, `per_query.jsonl`, `failures.jsonl`, `failure_audit_sample.jsonl`) plus `results/<run_id>.json` and `results/<run_id>.md`, where `<run_id>` = `<UTC timestamp>_<run_name slug>_<config_hash[:8]>`. Every `evaluate` (and `--rescore`) writes both: the JSON is exactly what `evaluate` prints (Phase 1: `run_id`, `run_dir`, `reportable`, `non_reportable_reasons` and the `all`/`qualitative`/`quantitative` metric dicts; Phase 2: `summary.json` minus `qrels`/`skipped_query_ids`), and the Markdown has the run bullets, the @10 slice table (fallback %, cliff %, p95 ms), a metrics-by-k table (@5/@10/@20/@50; `—` where a metric is undefined or missing) and failure tags (Phase 2: the Stage 6 table). `report --backfill` rebuilds them from `artifacts/runs/`: it writes missing JSON, keeps existing JSON and rewrites every Markdown file. Chunks go to `artifacts/chunks/<strategy>/`; indexes to `artifacts/indexes/<strategy>/<strategy>__<text_field>/` (`chunking.max_filings: N` appends `__first<N>`). Phase 2 caches generations and judgments in `artifacts/cache/` (`paths.cache_dir`).
+**Where outputs go:** `artifacts/runs/<run_id>/` (`summary.json`, `run.json`, `config.json`, `per_query.jsonl`, `failures.jsonl`, `failure_audit_sample.jsonl`) plus `results/<run_id>.json` and `results/<run_id>.md`, where `<run_id>` = `<UTC timestamp>_<run_name slug>_<config_hash[:8]>`. Every `evaluate` (and `--rescore`) writes both: the JSON is exactly what `evaluate` prints (Phase 1: `run_id`, `run_dir`, `reportable`, `non_reportable_reasons` and the `all`/`qualitative`/`quantitative` metric dicts; Phase 2: `summary.json` minus `qrels`/`skipped_query_ids`), and the Markdown has the run bullets, the @10 slice table (fallback %, cliff %, p95 ms), a metrics-by-k table (every metric at @5/@10/@20/@50; `—` only where a value is missing, e.g. no query in the slice defines it or the run predates a metric) and failure tags (Phase 2: the Stage 6 table). `report --backfill` rebuilds them from `artifacts/runs/`: it writes missing JSON, keeps existing JSON and rewrites every Markdown file. Chunks go to `artifacts/chunks/<strategy>/`; indexes to `artifacts/indexes/<strategy>/<strategy>__<text_field>/` (`chunking.max_filings: N` appends `__first<N>`). Phase 2 caches generations and judgments in `artifacts/cache/` (`paths.cache_dir`).
 
 ## Experiment Plan
 
@@ -138,14 +138,16 @@ Every metric is implemented in [src/finder_lab/](src/finder_lab) or named in the
 | Metric | Definition / Formula | Better | Notes |
 |---|---|---|---|
 | Recall@k | (relevant chunks in top k) / R | ↑ | Depends on chunk size. |
-| Precision@k | (relevant chunks in top k) / k | ↑ | k ≤ 20 |
-| nDCG@k | Binary-gain DCG@k / ideal DCG over min(R, k) | ↑ | k ≤ 10; `ndcg@10` is the E5 tuning objective. |
-| MRR@10 | 1 / rank of the first relevant chunk in the top 10 | ↑ | |
+| Precision@k | (relevant chunks in top k) / k | ↑ | |
+| nDCG@k | Binary-gain DCG@k / ideal DCG over min(R, k) | ↑ | `ndcg@10` is the E5 tuning objective. |
+| MRR@k | 1 / rank of the first relevant chunk in the top k (0 if none) | ↑ | Headline tables use MRR@10. |
 | Hit@k | 1 if any relevant chunk is in the top k | ↑ | |
 | MAP@k | Σ Precision@i · rel(i) for i ≤ k, / min(R, k) | ↑ | |
 | PartialCov@k | Mean over references of coverage(R) = \|∪ (top-k chunk spans ∩ R)\| / \|R\| | ↑ | Span union, so overlaps and redundant chunks add nothing. Metric schema v2. |
 | Cov@k | (references with coverage(R) = 1) / references | ↑ | Strict: 100% of the reference text. Always ≤ PartialCov@k. v1 used reference-hit. |
 | AllEv@k | 1 if every reference has coverage(R) = 1 | ↑ | `allev@10 < 1` marks a failure. |
+
+Every metric above is computed at every `evaluation.k_values` cutoff (5, 10, 20, 50 by default; 10 is always included).
 
 **Statistical & diagnostics**
 

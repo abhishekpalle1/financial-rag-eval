@@ -203,7 +203,7 @@ $$
 RR@10=\frac{1}{\text{Rank of first relevant chunk}}
 $$
 
-If no relevant chunk appears in the top 10, RR@10 is 0.
+If no relevant chunk appears in the top 10, RR@10 is 0. The same formula gives MRR@k at every configured cutoff (MRR@5, MRR@20, MRR@50): RR@k is 0 unless the first relevant chunk is within the top k, so MRR@k never decreases as k grows.
 
 **Fixed 512.** F1 is relevant and appears at rank 1.
 

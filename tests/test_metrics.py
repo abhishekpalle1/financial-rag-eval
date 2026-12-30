@@ -61,17 +61,34 @@ def test_hand_computed_metrics():
         assert key in m
 
 
-def test_k_limits():
+def test_every_metric_at_every_k_including_ndcg_at_50():
     q = qq(["a"], ["b"])
-    retrieved = ["a"] + [f"n{i}" for i in range(30)] + ["b"]
-    m = query_metrics(retrieved, q, [5, 50])
+    retrieved = ["a"] + [f"n{i}" for i in range(30)] + ["b"]  # relevant at ranks 1 and 32
+    m = query_metrics(retrieved, q, [5, 20, 50])
+    for k in (5, 10, 20, 50):
+        chunk_fams = ("recall", "precision", "ndcg", "mrr", "map", "hit")
+        assert {f"{fam}@{k}" for fam in chunk_fams} <= m.keys()
     assert m["recall@5"] == 0.5 and m["recall@50"] == 1.0
-    assert "precision@50" not in m and "ndcg@50" not in m
+    assert m["precision@50"] == pytest.approx(2 / 50) and m["precision@20"] == pytest.approx(1 / 20)
+    assert m["ndcg@20"] == pytest.approx(1 / (1 + 1 / math.log2(3)))
+    assert m["ndcg@50"] == pytest.approx((1 + 1 / math.log2(33)) / (1 + 1 / math.log2(3)))
+    assert m["map@50"] == pytest.approx((1 + 2 / 32) / 2)
+
+
+def test_mrr_at_each_depth_uses_first_relevant_rank_within_k():
+    q = qq(["a"], ["b"])
+    # relevant at ranks 12 and 33
+    retrieved = [f"n{i}" for i in range(11)] + ["a"] + [f"m{i}" for i in range(20)] + ["b"]
+    m = query_metrics(retrieved, q, [5, 10, 20, 50])
+    assert m["mrr@5"] == m["mrr@10"] == 0.0
+    assert m["mrr@20"] == m["mrr@50"] == pytest.approx(1 / 12)
+    early = query_metrics(["x", "a", "b"], q, [5, 50])
+    assert early["mrr@5"] == early["mrr@10"] == early["mrr@50"] == pytest.approx(0.5)
 
 
 def test_no_hits():
     m = query_metrics(["x", "y"], qq(["a"]), [5])
-    assert m["recall@5"] == m["mrr@10"] == m["ndcg@5"] == m["map@5"] == 0.0
+    assert m["recall@5"] == m["mrr@5"] == m["mrr@10"] == m["ndcg@5"] == m["map@5"] == 0.0
 
 
 def chunk(cid: str, filing: str, start: int, end: int) -> Chunk:

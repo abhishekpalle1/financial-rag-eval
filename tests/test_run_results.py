@@ -15,6 +15,7 @@ import pytest
 
 from conftest import FIXTURES, run_cli
 from finder_lab.evaluation.run_results import (
+    K_FAMILIES,
     backfill_results,
     run_markdown,
     write_run_results,
@@ -71,23 +72,22 @@ def test_markdown_keeps_summary_slice_table_and_adds_every_k(run_dir: Path, tmp_
                              f"{100 * s['recall_cliff_rate']:.1f}",
                              f"{s['latency_ms']['total']['p95']:.1f}"]
         for k in KS:
-            cells = _row(md, f"| {name} | @{k} |")
-            assert cells[2] == f"{s['metrics'][f'recall@{k}']:.4f}"
-            assert cells[-1] == f"{s['metrics'][f'allev@{k}']:.4f}"
+            cells = _row(md, f"| {name} | @{k} |")[2:]
+            assert cells == [f"{s['metrics'][f'{fam}@{k}']:.4f}" for fam in K_FAMILIES]
 
-    # recall precision ndcg mrr map hit partialcov cov allev
-    at50 = _row(md, "| all | @50 |")[2:]
-    assert at50[1] == at50[2] == at50[3] == "—"  # precision@50, nDCG@50, MRR@50 are undefined
-    assert _row(md, "| all | @10 |")[5] == f"{summary['slices']['all']['metrics']['mrr@10']:.4f}"
+    assert "—" not in "".join(ln for ln in md.splitlines() if ln.startswith("| all | @"))
     assert md.rstrip().endswith("Failure tags: MAPPING_ERROR=3")
 
 
 def test_absent_metric_renders_as_dash_not_zero(run_dir: Path):
     summary = read_json(run_dir / "summary.json")
     del summary["slices"]["quantitative"]["metrics"]["recall@10"]
+    for key in ("precision@50", "ndcg@50", "mrr@50"):  # like a run saved under the old k caps
+        del summary["slices"]["all"]["metrics"][key]
     md = run_markdown(summary)
     assert _row(md, "| quantitative | 3 |")[2] == "—"
     assert _row(md, "| quantitative | @10 |")[2] == "—"
+    assert _row(md, "| all | @50 |")[3:6] == ["—", "—", "—"]
 
 
 def test_backfill_writes_missing_json_keeps_existing_and_refreshes_md(
