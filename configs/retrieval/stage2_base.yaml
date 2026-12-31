@@ -1,0 +1,2 @@
+# Shared Stage 2 corpus and index settings. Keep retrieval parameters per experiment.
+extends: ../chunking/fixed_512.yaml

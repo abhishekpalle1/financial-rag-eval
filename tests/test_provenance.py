@@ -35,8 +35,7 @@ CLEAN = {"retrieval": {"components": ["bm25"]}}  # no offline stand-ins: only da
 
 
 def _cfg(root: Path, revision: str | None = SHA) -> ExperimentConfig:
-    extra = f"dataset:\n  revision: {revision}\n" if revision else ""
-    return load_config(write_config(root, extra=extra), CLEAN)
+    return load_config(write_config(root), {**CLEAN, "dataset": {"revision": revision}})
 
 
 def _upstream(cfg: ExperimentConfig, **changes) -> UpstreamSnapshot:
@@ -105,7 +104,7 @@ def test_verified_pinned_corpus_is_reportable(workspace: Path):
     assert manifest["dataset_revision"] == SHA and manifest["provenance"]["verified"]
     assert non_reportable_reasons(cfg, corpus_manifest(cfg)) == []
     # stand-in encoders still make the smoke config non-reportable on their own
-    smoke = load_config(workspace / "config.yaml")
+    smoke = load_config(workspace / "config.yaml", {"dataset": {"revision": SHA}})
     assert non_reportable_reasons(smoke, manifest) and all(
         "stand-in" in r for r in non_reportable_reasons(smoke, manifest))
 

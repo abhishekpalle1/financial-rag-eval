@@ -1,5 +1,5 @@
 # Stage 2 / E6: multi-hybrid SPLADE + dense with RRF.
-extends: ../base.yaml
+extends: stage2_base.yaml
 run_name: E6 SPLADE + dense
 index:
   build: [bm25, dense, sparse]

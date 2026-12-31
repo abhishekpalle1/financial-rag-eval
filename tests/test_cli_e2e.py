@@ -189,7 +189,8 @@ def test_missing_inputs_fail_cleanly(workspace: Path, smoke_cfg_path: Path, caps
 
 def test_reportability_requires_pinned_matching_corpus(smoke_cfg_path: Path):
     clean = {"retrieval": {"components": ["bm25"]}}
-    assert non_reportable_reasons(load_config(smoke_cfg_path, clean)) == [
+    unpinned = {**clean, "dataset": {"revision": None}}
+    assert non_reportable_reasons(load_config(smoke_cfg_path, unpinned)) == [
         "dataset revision not pinned (corpus provenance unverified)"]
     sha = "0123456789abcdef0123456789abcdef01234567"
     pinned = load_config(smoke_cfg_path, {**clean, "dataset": {"revision": sha}})

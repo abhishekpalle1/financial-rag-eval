@@ -91,8 +91,8 @@ uv run finder-lab compare --a artifacts/runs/<fixed_512> --b artifacts/runs/<lay
   --metrics partialcov@5 partialcov@10 partialcov@20 partialcov@50 cov@5 cov@10 cov@20 cov@50 \
             allev@5 allev@10 allev@20 allev@50 recall@10 precision@10 ndcg@10 mrr@10 hit@10
 
-# Stage 2: retriever comparison, E1–E7 (dev)
-uv run finder-lab index --config configs/retrieval/e6_splade_dense.yaml   # adds SPLADE to the shared index
+# Stage 2: retriever comparison, E1–E7 (dev, fixed-512 with header enrichment)
+uv run finder-lab index --config configs/retrieval/e6_splade_dense.yaml --missing-only   # reuse BM25/BGE-M3, add SPLADE
 uv run finder-lab tune  --config configs/retrieval/e5_tuned.yaml --split dev
 for c in e1_bm25 e2_dense e3_hybrid_rrf e4_splade e5_tuned e6_splade_dense e7_reranked; do
   uv run finder-lab evaluate --config configs/retrieval/$c.yaml --split dev
@@ -219,16 +219,73 @@ uv run finder-lab report --table embeddings --runs artifacts/runs/<voyage_4_larg
 
 ### Stage 1: Chunking comparison (`dev`)
 
-| Chunking | PartialCov@5 | PartialCov@10 | PartialCov@20 | PartialCov@50 | Cov@5 | Cov@10 | Cov@20 | Cov@50 | AllEv@5 | AllEv@10 | AllEv@20 | AllEv@50 | run_id | reportable |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| fixed_512 | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
-| layout_hybrid | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
-| Δ Layout − Fixed | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
+Both strategies use contextual header enrichment.
 
-| Chunking | R@10 | P@10 | nDCG@10 | MRR@10 | Hit@10 | p95 ms | run_id | reportable |
-|---|---|---|---|---|---|---|---|---|
-| fixed_512 | — | — | — | — | — | — | — | — |
-| layout_hybrid | — | — | — | — | — | — | — | — |
+Reports · [Fixed 512](results/20261231T110133Z_s1_fixed_512_6dde9501.md) · [Layout hybrid](results/20261230T181307Z_s1_layout_hybrid_10b2038d.md)
+
+#### 1. Overall comparison at k=10
+
+| Metric | Fixed 512 + Enrichment | Layout Hybrid + Enrichment | Winner |
+|---|---|---|---|
+| Recall@10 | **0.3384** | 0.3305 | Fixed |
+| Precision@10 | **0.0799** | 0.0593 | Fixed |
+| nDCG@10 | **0.2590** | 0.2429 | Fixed |
+| MRR@10 | **0.3016** | 0.2583 | Fixed |
+| Hit@10 | **0.5216** | 0.4538 | Fixed |
+| PartialCov@10 | **0.3187** | 0.2969 | Fixed |
+| Cov@10 | 0.1908 | **0.1990** | Layout |
+| AllEv@10 | 0.1836 | **0.1931** | Layout |
+| p95 latency | 26.4 ms | **24.9 ms** | Layout |
+
+#### 2. Coverage across retrieval depths
+
+##### Complete reference coverage — Cov@k
+
+| k | Fixed enriched | Layout enriched | Δ Layout − Fixed |
+|---|---|---|---|
+| 5 | 0.1315 | **0.1500** | +1.85 pp |
+| 10 | 0.1908 | **0.1990** | +0.82 pp |
+| 20 | **0.2804** | 0.2620 | −1.84 pp |
+| 50 | **0.4071** | 0.3640 | −4.31 pp |
+
+##### All evidence covered — AllEv@k
+
+| k | Fixed enriched | Layout enriched | Winner |
+|---|---|---|---|
+| 5 | 0.1270 | **0.1458** | Layout |
+| 10 | 0.1836 | **0.1931** | Layout |
+| 20 | **0.2702** | 0.2544 | Fixed |
+| 50 | **0.3952** | 0.3539 | Fixed |
+
+##### Partial reference coverage — PartialCov@k
+
+| k | Fixed enriched | Layout enriched | Winner |
+|---|---|---|---|
+| 5 | **0.2458** | 0.2322 | Fixed |
+| 10 | **0.3187** | 0.2969 | Fixed |
+| 20 | **0.4136** | 0.3772 | Fixed |
+| 50 | **0.5306** | 0.4868 | Fixed |
+
+#### 3. Qualitative vs quantitative queries
+
+| Metric @10 | Fixed enriched | Layout enriched | Winner |
+|---|---|---|---|
+| Qualitative Cov | 0.1826 | **0.2095** | Layout |
+| Qualitative AllEv | 0.1736 | **0.2022** | Layout |
+| Quantitative Cov | **0.2249** | 0.1555 | Fixed |
+| Quantitative AllEv | **0.2249** | 0.1555 | Fixed |
+| Quantitative nDCG | **0.2560** | 0.2044 | Fixed |
+| Quantitative Hit | **0.5155** | 0.4345 | Fixed |
+
+#### Stage 2 selection
+
+We selected **fixed-512 with header enrichment** for Stage 2 based on the dev-set results.
+
+- **Ranking quality** — Fixed-512 achieved higher nDCG@10 (0.2590 vs 0.2429), MRR@10 (0.3016 vs 0.2583), and Hit@10 (0.5216 vs 0.4538).
+- **Partial evidence coverage** — Fixed-512 led at every evaluated depth, including PartialCov@10 (0.3187 vs 0.2969).
+- **Quantitative retrieval** — Fixed-512 achieved higher quantitative Cov@10 (0.2249 vs 0.1555) and nDCG@10 (0.2560 vs 0.2044). This matters for financial questions that require retrieving the correct figures.
+
+Layout hybrid led on overall Cov@5 and Cov@10, including qualitative Cov@10. We prioritized ranking quality, partial coverage, and quantitative retrieval for the financial RAG baseline. These are observed dev-set differences. Paired significance testing and held-out evaluation are needed to assess how reliably they generalize.
 
 ### Stage 2: Table 1 — E1–E7 retrieval ladder (`dev`)
 

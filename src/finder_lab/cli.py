@@ -179,20 +179,71 @@ def cmd_index(cfg: ExperimentConfig, args: argparse.Namespace) -> Any:
     build = list(dict.fromkeys(
         [*cfg.index.build, *cfg.retrieval.components, *cfg.filter.fallback_components]
     ))
+    missing_only = getattr(args, "missing_only", False)
     if args.dry_run:
         return {"plan": "index", "chunks": str(chunk_dir(cfg)), "output": str(root),
-                "components": build, "text_field": cfg.index.text_field,
+                "components": build, "missing_only": missing_only,
+                "text_field": cfg.index.text_field,
                 "dense": cfg.index.dense.model, "sparse": cfg.index.sparse.model}
     bundle = IndexBundle.create(root, chunk_dir(cfg), cfg.index.text_field)
+    components = bundle.manifest["components"]
+    built, reused = [], []
+
+    def reuse_or_build(kind: str, key: str, files: list[Path]) -> bool:
+        """Return True when a complete, registered component can be reused."""
+        if not missing_only:
+            return False
+        entry = components.get(kind)
+        registered = bool(entry) if kind == "bm25" else key in (entry or {})
+        if registered:
+            if not all(path.is_file() for path in files):
+                raise IndexAlignmentError(
+                    f"{root}: registered {kind} component is incomplete; "
+                    "inspect it before rebuilding."
+                )
+            reused.append(kind)
+            return True
+        if any(path.exists() for path in files):
+            raise IndexAlignmentError(
+                f"{root}: unregistered {kind} files exist; inspect them before rebuilding."
+            )
+        return False
+
     if "bm25" in build:
         b = cfg.index.bm25
-        bundle.add_bm25(b.k1, b.b, b.remove_stopwords, b.backend)
+        bm25_files = [root / "bm25" / "bm25.json"]
+        if missing_only and components.get("bm25"):
+            if components["bm25"]["backend"] == "bm25s":
+                bm25_files.append(root / "bm25" / "corpus_terms.json")
+                bm25_dir = root / "bm25" / "bm25s"
+                if not bm25_dir.is_dir() or not any(bm25_dir.iterdir()):
+                    raise IndexAlignmentError(f"{root}: registered bm25 component is incomplete.")
+            else:
+                bm25_files.extend(root / "bm25" / name for name in (
+                    "tf/postings.npz", "tf/vocab.json", "doc_len.npy"
+                ))
+        if not reuse_or_build("bm25", "", bm25_files):
+            bundle.add_bm25(b.k1, b.b, b.remove_stopwords, b.backend)
+            built.append("bm25")
     if "dense" in build:
-        bundle.add_dense(build_encoder(cfg.index.dense), cfg.index.vector_backend,
-                         get_tokenizer(cfg.chunking.tokenizer))
+        from finder_lab.indexing.store import slug
+
+        encoder = build_encoder(cfg.index.dense)
+        key = slug(encoder.name)
+        if not reuse_or_build("dense", key, [root / "dense" / key / "vectors.npy"]):
+            bundle.add_dense(encoder, cfg.index.vector_backend,
+                             get_tokenizer(cfg.chunking.tokenizer))
+            built.append("dense")
     if "sparse" in build:
-        bundle.add_sparse(build_sparse_encoder(cfg.index.sparse))
-    return {"output": str(root), "manifest": bundle.manifest}
+        from finder_lab.indexing.store import slug
+
+        encoder = build_sparse_encoder(cfg.index.sparse)
+        key = slug(encoder.name)
+        files = [root / "sparse" / key / name for name in ("postings.npz", "vocab.json")]
+        if not reuse_or_build("sparse", key, files):
+            bundle.add_sparse(encoder)
+            built.append("sparse")
+    return {"output": str(root), "manifest": bundle.manifest, "built": built, "reused": reused}
 
 
 def _eval_inputs(cfg: ExperimentConfig, split: str, purpose: str = "evaluation"):
@@ -433,7 +484,9 @@ def build_parser() -> argparse.ArgumentParser:
     s = add("split", help="reproducible dev/test split")
     s.add_argument("--force", action="store_true")
     add("chunk", help="chunk the prepared corpus (Stage 1 strategies)")
-    add("index", help="build aligned BM25 / dense / sparse indexes")
+    ix = add("index", help="build aligned BM25 / dense / sparse indexes")
+    ix.add_argument("--missing-only", action="store_true",
+                    help="reuse registered components and build only missing ones")
     t = add("tune", help="E5 dev-only grid over k1, b, alpha")
     t.add_argument("--split", choices=["dev", "test"])
     e = add("evaluate", help="phase 1 retrieval or phase 2 generation evaluation")

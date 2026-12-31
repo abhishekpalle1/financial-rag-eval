@@ -131,7 +131,9 @@ class IndexBundle:
         existing = root / "manifest.json"
         if existing.exists():
             manifest = read_json(existing)
-            if manifest["chunk_ids_hash"] != store.ids_hash() or manifest["text_field"] != text_field:
+            if (manifest["chunk_ids_hash"] != store.ids_hash()
+                    or manifest["text_field"] != text_field
+                    or manifest["chunk_manifest_hash"] != chunk_manifest["chunk_manifest_hash"]):
                 raise IndexAlignmentError(
                     f"{root} was built from different chunks or text_field; use a new index name."
                 )
