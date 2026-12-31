@@ -11,7 +11,7 @@ retrieval:
     normalization: minmax
     weights: [0.5, 0.5]     # placeholder until the dev grid search is run
   tuning:
-    k1_grid: [0.9, 1.2, 1.5, 1.8]
-    b_grid: [0.4, 0.6, 0.75, 0.9]
-    alpha_grid: [0.2, 0.35, 0.5, 0.65, 0.8]
+    k1_grid: [1.2, 1.5]
+    b_grid: [0.6, 0.75]
+    alpha_grid: [0.25, 0.5, 0.75]
     objective: ndcg@10
