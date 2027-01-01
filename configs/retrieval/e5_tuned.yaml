@@ -3,13 +3,17 @@
 # 2) copy the reported `overrides` (k1, b, weights) here or pass them via --override.
 extends: stage2_base.yaml
 run_name: E5 Tuned BM25 + dense
+index:
+  bm25:
+    k1: 1.2
+    b: 0.6
 retrieval:
   rung: E5
   components: [bm25, dense]
   fusion:
     method: linear
     normalization: minmax
-    weights: [0.5, 0.5]     # placeholder until the dev grid search is run
+    weights: [0.5, 0.5]
   tuning:
     k1_grid: [1.2, 1.5]
     b_grid: [0.6, 0.75]

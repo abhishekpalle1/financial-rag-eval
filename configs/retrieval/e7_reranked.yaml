@@ -1,12 +1,8 @@
-# Stage 2 / E7: best first stage + cross-encoder reranking of the top 50 with neighbor hydration.
-# The first stage defaults to E3; point `components`/`fusion` at the best of E1-E6 on dev.
-extends: stage2_base.yaml
-run_name: E7 Best + reranker
+# Stage 2 / E7: rerank the dev nDCG@10 winner E5.
+extends: e5_tuned.yaml
+run_name: E7 E5 + reranker
 retrieval:
   rung: E7
-  components: [bm25, dense]
-  candidate_depth: 100
-  fusion: {method: rrf, rrf_k: 60}
   reranker:
     enabled: true
     kind: cross_encoder
